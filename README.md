@@ -1,5 +1,5 @@
 
-Kingfisher HDX-MS is an app developed by JuaNolan at Washington University in St. Louis
+Kingfisher HDX-MS is an app developed by JuaNolan at Washington University in St. Louis and later updated by the Politis group at The University of Manchester.
 
 We are regular HDX-MS users who got tired of relying on commercial software to analyze HDX data and create high quality representation of our results.
 
