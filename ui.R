@@ -13,8 +13,7 @@ suppressPackageStartupMessages({
 })
 
 # ============================================================
-# Small UI helper functions
-# These improve readability and avoid repeating the same patterns
+# UI helper functions
 # ============================================================
 
 section_description <- function(text) {
@@ -52,7 +51,7 @@ download_controls_row <- function(type_ui, download_ui, extra_ui = NULL,
 # ============================================================
 
 ui <- dashboardPage(
-  
+  title = "Kingfisher HDX-MS",
   # ============================================================
   # HEADER
   # ============================================================
@@ -168,6 +167,7 @@ ui <- dashboardPage(
     shinyjs::useShinyjs(),
     
     tags$head(
+      tags$title("Kingfisher HDX-MS"),
       tags$link(rel = "shortcut icon", href = "favicon.ico"),
       
       tags$script(HTML("
@@ -188,6 +188,22 @@ ui <- dashboardPage(
         });
     });
   ")),
+      tags$script(
+        HTML("
+    $(document).on('plotly_afterplot', '#globwoodsplot', function() {
+      $('#global_woods_loader').css('display', 'none');
+    });
+
+    $(document).on('plotly_afterplot', '#woodsbytimepointplot', function() {
+      $('#woods_timepoint_loader').css('display', 'none');
+    });
+
+    $(document).on('plotly_afterplot', '#volcanoplot', function() {
+      $('#volcano_loader').css('display', 'none');
+    });
+  ")
+      ),
+      
       tags$style(HTML("
   .main-header {
     position: fixed !important;
@@ -558,8 +574,59 @@ ui <- dashboardPage(
     margin-top: 0 !important;
     white-space: nowrap;
   }
+  .functional-raw-table-container {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  font-size: 11px;
+}
+
+.functional-raw-table-container table.dataTable {
+  font-size: 11px !important;
+}
+
+.functional-raw-table-container table.dataTable thead th {
+  font-size: 11px !important;
+  padding: 5px 7px !important;
+  white-space: nowrap;
+}
+
+.functional-raw-table-container table.dataTable tbody td {
+  font-size: 11px !important;
+  padding: 4px 7px !important;
+  line-height: 1.2 !important;
+  white-space: nowrap;
+}
+
+.functional-raw-table-container table.dataTable thead input {
+  width: 100% !important;
+  height: 25px !important;
+  padding: 2px 5px !important;
+  font-size: 10px !important;
+}
+
+.functional-raw-table-container .dataTables_filter,
+.functional-raw-table-container .dataTables_length,
+.functional-raw-table-container .dataTables_info,
+.functional-raw-table-container .dataTables_paginate {
+  font-size: 11px !important;
+}
+
+.functional-raw-table-container .dt-buttons .btn,
+.functional-raw-table-container .dt-button {
+  padding: 3px 8px !important;
+  font-size: 11px !important;
+  line-height: 1.4 !important;
+}
+
+.functional-raw-table-container .dataTables_scrollBody {
+  height: 600px !important;
+  max-height: 600px !important;
+  overflow-y: auto !important;
+  overflow-x: auto !important;
+}
 ")
-  )
+      )
     ),
     
     disconnectMessage(
@@ -594,7 +661,7 @@ ui <- dashboardPage(
               width = 2,
               align = "center",
               img(
-                src = "kingfisher.png",
+                src = "kingfisher.PNG",
                 height = 125,
                 style = "max-width:100%; height:auto; margin-top: 10px;"
               )
@@ -689,16 +756,6 @@ ui <- dashboardPage(
                 tags$span(style = "margin-right:8px;"),
                 actionButton("show_citation", "How to cite", icon = icon("quote-left"))
               )
-            ),
-            
-            column(
-              width = 2,
-              style = "text-align:right; padding-right:10px;",
-              img(
-                src = "universitylogo.png",
-                height = 72,
-                style = "max-width:100%; height:auto; margin-top: 18px;"
-              )
             )
           )
         ),
@@ -711,7 +768,37 @@ ui <- dashboardPage(
         div(
           class = "instruction-card",
           h3("Overview"),
-          embedded_html("./introduction.html", height = "320px", scrolling = "no")
+          tags$iframe(
+            id = "intro_overview_iframe",
+            src = "./introduction.html",
+            width = "100%",
+            height = "1px",
+            frameborder = 0,
+            scrolling = "yes",
+            style = "border:none; width:100%; display:block; overflow:hidden;",
+            onload = "
+      try {
+        var iframe = this;
+
+        function resizeIframe() {
+          var doc = iframe.contentWindow.document;
+          var newHeight = Math.max(
+            doc.body.scrollHeight,
+            doc.documentElement.scrollHeight,
+            doc.body.offsetHeight,
+            doc.documentElement.offsetHeight,
+            doc.body.clientHeight,
+            doc.documentElement.clientHeight
+          );
+          iframe.style.height = (newHeight ) + 'px';
+        }
+
+        setTimeout(resizeIframe, 50);
+        setTimeout(resizeIframe, 150);
+        setTimeout(resizeIframe, 300);
+      } catch(e) {}
+    "
+          )
         ),
         
         br(),
@@ -742,7 +829,7 @@ ui <- dashboardPage(
             ),
             selected = "inputdatainstructions.pdf"
           ),
-         tags$iframe(
+          tags$iframe(
             src = "",
             id = "intro_pdf_viewer",
             style = "height: 700px; width: 100%; border: none;"
@@ -759,8 +846,7 @@ ui <- dashboardPage(
           h4("Contact"),
           tags$p("For questions, suggestions, or support:"),
           tags$a(href = "mailto:juanpablo.rinconpabon@manchester.ac.uk", "Juan P Rincon"),
-          br(),
-          tags$a(href = "mailto:nolanmclaughlin@wustl.edu", "Nolan McLaughlin")
+          br()
         )
       ),
       
@@ -987,9 +1073,47 @@ ui <- dashboardPage(
               column(
                 width = 10,
                 offset = 1,
+                
                 div(
-                  style = "display:flex; justify-content:center;",
-                  plotlyOutput(outputId = "volcanoplot", height = "600px", width = "100%")
+                  style = paste(
+                    "position: relative;",
+                    "width: 100%;",
+                    "height: 600px;"
+                  ),
+                  
+                  div(
+                    id = "volcano_loader",
+                    style = paste(
+                      "display: none;",
+                      "position: absolute;",
+                      "top: 0;",
+                      "left: 0;",
+                      "width: 100%;",
+                      "height: 100%;",
+                      "align-items: center;",
+                      "justify-content: center;",
+                      "background-color: rgba(255, 255, 255, 0.85);",
+                      "z-index: 1000;"
+                    ),
+                    
+                    div(
+                      class = "progress",
+                      style = "width: 55%; margin: 0;",
+                      
+                      div(
+                        class = "progress-bar progress-bar-striped active",
+                        role = "progressbar",
+                        style = "width: 100%;",
+                        "Loading Volcano plot..."
+                      )
+                    )
+                  ),
+                  
+                  plotlyOutput(
+                    outputId = "volcanoplot",
+                    height = "600px",
+                    width = "100%"
+                  )
                 )
               )
             )
@@ -1030,7 +1154,7 @@ ui <- dashboardPage(
                             selectInput(
                               "colorstr",
                               label = "Select color for strong effects:",
-                              choices = c("forestgreen", "darkmagenta", "deeppink", "red"),
+                              choices = c("Forestgreen"="forestgreen", "Magenta"="darkmagenta", "Pink"="deeppink", "Red"="red"),
                               selected = "forestgreen"
                             )
                           )
@@ -1045,7 +1169,7 @@ ui <- dashboardPage(
                             selectInput(
                               "colorint",
                               label = "Select color for intermediate effects:",
-                              choices = c("orange", "cyan3", "aquamarine", "palegreen2"),
+                              choices = c("Orange"="orange", "Cyan"="cyan3", "Aquamarine"="aquamarine", "Green"="palegreen2"),
                               selected = "orange"
                             )
                           )
@@ -1211,7 +1335,11 @@ ui <- dashboardPage(
                     class = "instruction-card",
                     "Displays the full qFeatures-derived exchange matrix across all samples and timepoints."
                   ),
-                  fluidRow(column(10, plotOutput(outputId = "heatmap"), align = "center", offset = 1)),
+                  fluidRow(column(10, plotOutput(
+                    outputId = "heatmap",
+                    width = "100%",
+                    height = "800px"
+                  ), align = "center", offset = 1)),
                   fluidRow(
                     column(
                       3,
@@ -1278,16 +1406,54 @@ ui <- dashboardPage(
                   ),
                   br(),
                   column(
-                    3,
-                    selectInput(inputId = "seltimemanhattan", label = "Select labeling time:", choices = ""),
+                    width = 3,
                     offset = 4,
-                    align = "center"
+                    align = "center",
+                    
+                    div(
+                      style = paste(
+                        "display:flex;",
+                        "align-items:center;",
+                        "justify-content:center;",
+                        "gap:6px;",
+                        "margin-bottom:5px;"
+                      ),
+                      
+                      tags$label(
+                        `for` = "seltimemanhattan",
+                        "Select labeling time:",
+                        style = "margin-bottom:0;"
+                      ),
+                      
+                      tags$span(
+                        id = "manhattan_time_warning",
+                        title = paste(
+                          "Changing the labeling time updates the uptake difference used",
+                          "to determine whether each peptide shows protection or deprotection.",
+                          "The statistical significance values come from the functional analysis",
+                          "and do not change with the selected labeling time."
+                        ),
+                        icon(
+                          "exclamation-triangle",
+                          style = "color:#f39c12; cursor:help;"
+                        )
+                      )
+                    ),
+                    
+                    selectInput(
+                      inputId = "seltimemanhattan",
+                      label = NULL,
+                      choices = ""
+                    )
                   ),
                   br(),
                   fluidRow(
-                    column(12, plotOutput(outputId = "manhattanplot"), align = "center", offset = 0)
+                    column(12, plotly::plotlyOutput(
+                      "manhattanplot",
+                      width = "100%",
+                      height = "600px"
+                    ), align = "center", offset = 0)
                   ),
-                  br(),
                   br(),
                   fluidRow(
                     column(
@@ -1301,6 +1467,35 @@ ui <- dashboardPage(
                       offset = 3
                     ),
                     column(3, downloadButton("manhattanbutton", "Download Manhattan plot"))
+                  )
+                ),
+                # ----------------------------
+                # Raw Results
+                # ----------------------------
+                tabPanel(
+                  title = "Raw results",
+                  value = "functional_raw_results",
+                  
+                  div(
+                    class = "instruction-card",
+                    
+                    h4("Functional analysis (hdxstats) raw results"),
+                    
+                    tags$p(
+                      class = "small-note",
+                      paste(
+                        "This table contains the complete raw output generated by",
+                        "the functional data analysis."
+                      )
+                    ),
+                    
+                    div(
+                      class = "functional-raw-table-container",
+                      
+                      DT::DTOutput(
+                        outputId = "functional_raw_results_table"
+                      )
+                    )
                   )
                 )
               )
@@ -1323,8 +1518,50 @@ ui <- dashboardPage(
           fluidRow(
             column(
               12,
-              plotly::plotlyOutput("globwoodsplot", width = "85%", height = "600px"),
-              align = "center"
+              
+              tags$div(
+                style = paste(
+                  "position: relative;",
+                  "width: 85%;",
+                  "height: 600px;",
+                  "margin-left: auto;",
+                  "margin-right: auto;"
+                ),
+                
+                tags$div(
+                  id = "global_woods_loader",
+                  style = paste(
+                    "display: none;",
+                    "position: absolute;",
+                    "top: 0;",
+                    "left: 0;",
+                    "width: 100%;",
+                    "height: 100%;",
+                    "align-items: center;",
+                    "justify-content: center;",
+                    "background-color: rgba(255, 255, 255, 0.85);",
+                    "z-index: 1000;"
+                  ),
+                  
+                  tags$div(
+                    class = "progress",
+                    style = "width: 55%; margin: 0;",
+                    
+                    tags$div(
+                      class = "progress-bar progress-bar-striped active",
+                      role = "progressbar",
+                      style = "width: 100%;",
+                      "Loading Global Woods plot..."
+                    )
+                  )
+                ),
+                
+                plotly::plotlyOutput(
+                  "globwoodsplot",
+                  width = "100%",
+                  height = "600px"
+                )
+              )
             )
           ),
           
@@ -1335,21 +1572,21 @@ ui <- dashboardPage(
                 id = "panel2",
                 fluidRow(
                   column(
-                    6,
+                    width=4, offset=2,
                     selectInput(
                       "colorflex",
                       label = "Select color for peptides with increased flexibility:",
-                      choices = c("firebrick2", "cyan", "deeppink"),
+                      choices = c("Firebrick"="firebrick2", "Cyan"="cyan", "Pink"="deeppink"),
                       selected = "firebrick2"
                     ),
                     align = "center"
                   ),
                   column(
-                    6,
+                    width=4,
                     selectInput(
                       "colorprot",
                       label = "Select color for peptides with increased protection:",
-                      choices = c("blue", "darkcyan", "chocolate"),
+                      choices = c("Blue"="blue", "Cyan"="darkcyan", "Chocolate"="chocolate"),
                       selected = "blue"
                     ),
                     align = "center"
@@ -1360,8 +1597,34 @@ ui <- dashboardPage(
           ),
           
           br(),
-          column(3, uiOutput("globwoodstype"), offset = 3),
-          column(2, uiOutput("globwoodsdownload"), offset = 2),
+          
+          fluidRow(
+            column(
+              width = 8,
+              offset = 2,
+              
+              div(
+                style = paste(
+                  "display: flex;",
+                  "align-items: flex-end;",
+                  "justify-content: center;",
+                  "gap: 15px;",
+                  "flex-wrap: wrap;"
+                ),
+                
+                div(
+                  style = "width: 200px;",
+                  uiOutput("globwoodstype")
+                ),
+                
+                div(
+                  style = "padding-bottom: 15px;",
+                  uiOutput("globwoodsdownload")
+                )
+              )
+            )
+          ),
+          
           br(),
           uiOutput("woodsplottext")
         )
@@ -1379,7 +1642,53 @@ ui <- dashboardPage(
           ),
           
           fluidRow(
-            column(12, plotlyOutput(outputId = "woodsbytimepointplot", height = "600px"), align = "center")
+            column(
+              12,
+              
+              tags$div(
+                style = paste(
+                  "position: relative;",
+                  "width: 85%;",
+                  "height: 600px;",
+                  "margin-left: auto;",
+                  "margin-right: auto;"
+                ),
+                
+                tags$div(
+                  id = "woods_timepoint_loader",
+                  style = paste(
+                    "display: none;",
+                    "position: absolute;",
+                    "top: 0;",
+                    "left: 0;",
+                    "width: 100%;",
+                    "height: 100%;",
+                    "align-items: center;",
+                    "justify-content: center;",
+                    "background-color: rgba(255, 255, 255, 0.85);",
+                    "z-index: 1000;"
+                  ),
+                  
+                  tags$div(
+                    class = "progress",
+                    style = "width: 55%; margin: 0;",
+                    
+                    tags$div(
+                      class = "progress-bar progress-bar-striped active",
+                      role = "progressbar",
+                      style = "width: 100%;",
+                      "Loading Woods plot..."
+                    )
+                  )
+                ),
+                
+                plotly::plotlyOutput(
+                  "woodsbytimepointplot",
+                  width = "100%",
+                  height = "600px"
+                )
+              )
+            )
           ),
           
           br(),
@@ -1478,14 +1787,8 @@ ui <- dashboardPage(
                       height = "220px"
                     )
                   )
-                ),
-                
-                br(),
-                
-                div(
-                  style = "display:flex; justify-content:center;",
-                  downloadButton("summarypepbutton", "Download summary plot")
                 )
+                
               )
             )
           ),
@@ -1511,12 +1814,13 @@ ui <- dashboardPage(
                 plotOutput(
                   outputId = "peptideplot",
                   width = "85%",
-                  height = "620px"
+                  height = "auto"
                 )
               )
             )
           ),
-          
+          uiOutput("structural_features_button"),
+          uiOutput("structural_features_status"),
           br(),
           
           # ------------------------------------------------------------
@@ -1539,7 +1843,7 @@ ui <- dashboardPage(
                         selectInput(
                           "colorpep",
                           label = "Select color for peptides:",
-                          choices = c("blue", "darkcyan", "chocolate"),
+                          choices = c("Blue"="blue", "Cyan"="darkcyan", "Chocolate"="chocolate","Statistical differences"="statistical differences"),
                           selected = "blue"
                         )
                       )
@@ -1561,9 +1865,14 @@ ui <- dashboardPage(
                 class = "pep-export-cell",
                 uiOutput("peptidedownload")
               )
+              ,
+              div(
+                class = "pep-export-cell2",
+                uiOutput("summarypepbuttonh")
+              )
             )
           ),
-          
+          uiOutput("peptide_warning_banner"),
           br(),
           
           div(
@@ -1581,9 +1890,29 @@ ui <- dashboardPage(
         fluidPage(
           h2("Uptake plots", align = "center"),
           section_description(
-            "Display uptake curves for the selected peptide, compare protein states, and customize the plot appearance."
+            "Display uptake plots for the selected peptide, compare protein states, and customize the plot appearance."
           ),
           
+          fluidRow(
+            column(
+              12,
+              align = "center",
+              actionButton(
+                "previous_peptide",
+                "Previous peptide",
+                icon = icon("chevron-left"),
+                class = "btn btn-default"
+              ),
+              tags$span(style = "display:inline-block; width:12px;"),
+              actionButton(
+                "next_peptide",
+                "Next peptide",
+                icon = icon("chevron-right"),
+                class = "btn btn-default"
+              )
+            )
+          ),
+          br(),
           uiOutput("uptake_peptide_info"),
           
           br(),
@@ -1776,6 +2105,7 @@ ui <- dashboardPage(
             div(
               class = "instruction-card",
               h4("2. Visualization settings"),
+              uiOutput("chainselector"),
               uiOutput("representation"),
               fluidRow(
                 column(6, uiOutput("spinbox")),
@@ -1905,11 +2235,27 @@ ui <- dashboardPage(
         tabName = "faq_dash",
         h1("Frequently Asked Questions", align = "center"),
         section_description(
-          "Common questions about Kingfisher"
+          "Common questions about Kingfisher."
         ),
         br(),
         fluidPage(
-          embedded_html("./faq.html", height = "920px", scrolling = "no")
+          tags$iframe(
+            id = "faq_iframe",
+            src = "./faq.html",
+            width = "100%",
+            height = "920px",
+            frameborder = 0,
+            scrolling = "no",
+            style = "border:none; width:100%; min-height:920px;",
+            onload = "
+        try {
+          var iframe = this;
+          setTimeout(function() {
+            iframe.style.height = (iframe.contentWindow.document.body.scrollHeight + 20) + 'px';
+          }, 100);
+        } catch(e) {}
+      "
+          )
         )
       ),
       # ============================================================
@@ -1918,11 +2264,7 @@ ui <- dashboardPage(
       tabItem(
         tabName = "about_dash",
         fluidPage(
-          h1("About", align = "center"),
-          section_description(
-            "Project background, contributors, and supporting information."
-          ),
-          embedded_html("./About.html", height = "1450px", scrolling = "no")
+          embedded_html("./About.html", height = "1450px", scrolling = "yes")
         )
       )
     )

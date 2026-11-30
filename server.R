@@ -1,39 +1,53 @@
+# ============================================================
+# Global paths and visitor storage
+# ============================================================
+visitor_dir <- "/home/d30183jr/ShinyApps/Kingfisher/logs"
 
-visitor_dir <- "logs"
-if (!dir.exists(visitor_dir)) dir.create(visitor_dir, recursive = TRUE)
+if (!dir.exists(visitor_dir)) {
+  dir.create(visitor_dir, recursive = TRUE)
+}
 
-visitor_file <- file.path(visitor_dir, "visitor_counts.rds")
+visitor_file <- file.path(
+  visitor_dir,
+  "visitor_counts.rds"
+)
+
+
 
 # ============================================================
-# 1. Libraries and global options
-# ============================================================
-
-# ============================================================
-# STEP 1 — Load libraries 
+# Libraries and global options
 # ============================================================
 suppressPackageStartupMessages({
   pkgs <- c(
     "readxl", "openxlsx", "writexl", "rlist", "seqinr", "gridExtra", "grid",
-    "devtools", "shiny", "shinydashboard", "shinyjs", "NGLVieweR",
+    "shiny", "shinydashboard", "shinyjs", "NGLVieweR",
     "shinyWidgets", "shinydisconnect", "shinyBS", "hdxstats", "RColorBrewer",
     "pheatmap", "scales", "viridis", "patchwork", "Biostrings", "tidyverse",
-    "qpdf", "ggpubr", "plyr"
+    "qpdf", "ggpubr", "plyr","svglite",("DT")
   )
   invisible(lapply(pkgs, library, character.only = TRUE, warn.conflicts = FALSE))
 })
 
+library(writexl)
+library(rlist)
+library(pheatmap)
+library (ggpubr)
+library (svglite)
+
 options(shiny.maxRequestSize = 30 * 1024^2)
+
 
 write_visitors <- function(df) {
   saveRDS(df, visitor_file)
 }
 
+
 # ============================================================
-# 2. Helper functions
+# Helper functions
 # ============================================================
 
 # ------------------------------------------------------------
-# 2.1 Build qFeatures object from long/wide HDX data
+# Build QFeatures object
 # ------------------------------------------------------------
 .build_qf <- function(data, replicates, timepoints, states) {
   TF2 <- data %>%
@@ -74,17 +88,19 @@ write_visitors <- function(df) {
   new.colnames <- gsub(" ", "", new.colnames)
   new.colnames <- gsub(".", "", new.colnames, fixed = TRUE)
   
-  HDXqf <- parseDeutData(
-    object = DataFrame(HDX_wide),
-    design = new.colnames,
-    quantcol = 3:((replicates * timepoints * states) + 2)
+  HDXqf <- suppressWarnings(
+    parseDeutData(
+      object = DataFrame(HDX_wide),
+      design = new.colnames,
+      quantcol = 3:((replicates * timepoints * states) + 2)
+    )
   )
   
   return(HDXqf)
 }
 
 # ------------------------------------------------------------
-# 2.2 Add mean and SD columns per labeling time
+# Calculate means and standard deviations
 # ------------------------------------------------------------
 .add_mean_sd <- function(HDXdatastates, timepoints, replicates, labelingtimepoints, start_state, end_state) {
   for (z in start_state:end_state) {
@@ -110,7 +126,7 @@ write_visitors <- function(df) {
 }
 
 # ------------------------------------------------------------
-# 2.3 Calculate pooled standard deviation
+# Calculate pooled standard deviation
 # ------------------------------------------------------------
 .calc_pooled_sd <- function(HDXdatastates, timepoints, replicates) {
   npooledSD <- 0
@@ -136,7 +152,7 @@ write_visitors <- function(df) {
 }
 
 # ------------------------------------------------------------
-# 2.4 Select kinetic fitting formula based on UI choice
+# Fit kinetic models
 # ------------------------------------------------------------
 .fit_model <- function(HDXqf, all_peptides, starting_parameters, input) {
   if (input$selectedeq == "equationwithd") {
@@ -179,7 +195,7 @@ write_visitors <- function(df) {
 }
 
 # ------------------------------------------------------------
-# 2.5 Compute delta D, p-values, and normalized values
+# Calculate Delta D and p-values
 # ------------------------------------------------------------
 .compute_stats <- function(HDXdatastates, timepoints, replicates, cantdeut, labelingtimepoints, significancelevel) {
   listtestresults <- data.frame(
@@ -244,7 +260,7 @@ write_visitors <- function(df) {
 }
 
 # ------------------------------------------------------------
-# 2.6 Classify peptide significance across all timepoints
+# Classify peptide significance
 # ------------------------------------------------------------
 .classify_significance <- function(listtestresults, timepoints, threshold, significancelevel) {
   significant <- rep(0, nrow(listtestresults))
@@ -285,7 +301,7 @@ write_visitors <- function(df) {
 }
 
 # ------------------------------------------------------------
-# 2.7 Build clustering input values
+# Prepare clustering values
 # ------------------------------------------------------------
 .compute_allvalues <- function(listtestresults, HDXdatastates, timepoints, cantdeut) {
   exchangableamides <- rep(NA_real_, nrow(HDXdatastates[[1]]))
@@ -293,7 +309,17 @@ write_visitors <- function(df) {
   
   for (i in seq_len(nrow(HDXdatastates[[1]]))) {
     peptideseq <- listtestresults[i, 4]
-    exchangableamides[i] <- str_length(peptideseq) - str_count(peptideseq, "P") - cantdeut
+    exchangableamides[i] <- (
+      str_length(peptideseq) -
+        cantdeut -
+        str_count(
+          str_sub(
+            peptideseq,
+            start = cantdeut + 1
+          ),
+          "P"
+        )
+    )
     
     for (h in seq_len(timepoints)) {
       delta_col <- (h * 2) + 3
@@ -307,7 +333,7 @@ write_visitors <- function(df) {
 }
 
 # ------------------------------------------------------------
-# 2.8 Utility helper for rounding numeric data frames
+# General utility functions
 # ------------------------------------------------------------
 round_df <- function(df, digits = 3) {
   df[] <- lapply(df, function(x) {
@@ -334,7 +360,7 @@ to_hex_color <- function(x) {
 }
 
 # ------------------------------------------------------------
-# Progress / status helpers
+# Progress helpers
 # ------------------------------------------------------------
 make_progress <- function(session, message = "Working...", max = 1, button_ids = NULL) {
   p <- shiny::Progress$new(session, min = 0, max = max)
@@ -364,10 +390,10 @@ make_progress <- function(session, message = "Working...", max = 1, button_ids =
   )
 }
 
-# ------------------------------------------------------------
-# Error / status helpers
-# ------------------------------------------------------------
 
+# ------------------------------------------------------------
+# Error and validation helpers
+# ------------------------------------------------------------
 stop_user <- function(...) {
   stop(paste0(...), call. = FALSE)
 }
@@ -389,23 +415,101 @@ safe_max <- function(x) {
   max(x)
 }
 
-# ------------------------------------------------------------
-# Lightweight error/status helpers
-# ------------------------------------------------------------
+combine_chain_and_residue_selection <- function(chain_selection, residue_selection) {
+  if (
+    is.null(residue_selection) ||
+    length(residue_selection) == 0 ||
+    is.na(residue_selection) ||
+    residue_selection == "" ||
+    residue_selection == "none"
+  ) {
+    return("none")
+  }
+  
+  if (identical(residue_selection, "all")) {
+    return(chain_selection)
+  }
+  
+  paste0(
+    chain_selection,
+    " and (",
+    residue_selection,
+    ")"
+  )
+}
+
 format_user_error <- function(prefix, e) {
   msg <- conditionMessage(e)
   paste0(prefix, ": ", msg)
 }
 
 # ============================================================
-# 3. Main server logic
+# Main Shiny server
 # ============================================================
 server <- function(input, output, session) {
+  
+  # ------------------------------------------------------------
+  # Startup dialog
+  # ------------------------------------------------------------
+  session$onFlushed(
+    function() {
+      showModal(
+        modalDialog(
+          title = "Welcome to Kingfisher HDX-MS",
+          size = "m",
+          
+          tags$div(
+            style = "text-align:center;",
+            
+            tags$img(
+              src = "UoMlogo2.png",
+              alt = "The University of Manchester logo",
+              style = paste(
+                "display:block;",
+                "max-width:80%;",
+                "max-height:200px;",
+                "width:auto;",
+                "height:auto;",
+                "margin:0 auto 16px auto;",
+                "object-fit:contain;"
+              )
+            ),
+            
+            tags$p(
+              style = paste(
+                "font-size:16px;",
+                "line-height:1.5;",
+                "margin-bottom:15px;"
+              ),
+              "Kingfisher HDX-MS is now kindly hosted by ",
+              tags$strong("The University of Manchester")
+            )
+          ),
+          
+          easyClose = FALSE,
+          fade = TRUE,
+          
+          footer = tags$div(
+            style = "width:100%; text-align:center;",
+            modalButton("I understand")
+          )
+        )
+      )
+    },
+    once = TRUE
+  )
+  
+  
+  # ------------------------------------------------------------
+  # App status and error handling
+  # ------------------------------------------------------------
   app_status <- reactiveVal("Ready")
   app_error  <- reactiveVal(NULL)
   last_error <- reactiveVal(NULL)
   
   
+  # Current peptide used by Previous/Next uptake navigation
+  selected_peptide <- reactiveVal(NULL)
   output$app_error_banner <- renderUI({
     req(app_error())
     
@@ -430,29 +534,55 @@ server <- function(input, output, session) {
   })
   
   observeEvent(input$dismiss_app_error, {
-    app_error(NULL)
-    last_error(NULL)
+    isolate({
+      app_error(NULL)
+      last_error(NULL)
+      app_status("Ready")
+    })
   })
   
-  set_app_error <- function(msg) {
-    # avoid spamming the same message repeatedly
-    if (!identical(last_error(), msg)) {
-      last_error(msg)
-      app_error(msg)
-    } else {
-      app_error(msg)
-    }
+  set_app_error <- function(msg, status = "Analysis error") {
+    msg <- as.character(msg)[1]
+    status <- as.character(status)[1]
+    
+    isolate({
+      current_error <- last_error()
+      current_status <- app_status()
+      
+      if (!identical(current_error, msg)) {
+        last_error(msg)
+        app_error(msg)
+      }
+      
+      if (!identical(current_status, status)) {
+        app_status(status)
+      }
+    })
   }
   
   clear_app_error <- function() {
-    app_error(NULL)
-    last_error(NULL)
-  }
+    isolate({
+      if (!is.null(app_error())) {
+        app_error(NULL)
+      }
+      
+      if (!is.null(last_error())) {
+        last_error(NULL)
+      }
+      
+      if (!identical(app_status(), "Ready")) {
+        app_status("Ready")
+      }
+    })
+  }  
   
   last_initialdata <- reactiveVal(NULL)
   last_variables <- reactiveVal(NULL)
   last_fitting <- reactiveVal(NULL)
   
+  # ------------------------------------------------------------
+  # Visitor tracking
+  # ------------------------------------------------------------
   visitors_data <- reactiveFileReader(
     intervalMillis = 2000,
     session = session,
@@ -478,7 +608,7 @@ server <- function(input, output, session) {
     }
   )
   # ------------------------------------------------------------
-  # 3.1 Basic reactive wrappers
+  # Basic reactive inputs
   # ------------------------------------------------------------
   cantdeut <- reactive({
     as.numeric(input$cantdeutbutton)
@@ -536,8 +666,9 @@ server <- function(input, output, session) {
     visitor_logged(TRUE)
   }, ignoreInit = TRUE)
   
+  
   # ------------------------------------------------------------
-  # 3.2 Input tab UI outputs and controls
+  # Input controls
   # ------------------------------------------------------------
   output$state1box <- renderUI({
     req(initialdata())
@@ -564,13 +695,34 @@ server <- function(input, output, session) {
       input$labelingtimepoints
     )
     
-    actionButton("start", "Calculate")
+    div(
+      style = paste(
+        "display: flex;",
+        "justify-content: center;",
+        "width: 100%;",
+        "margin-top: 20px;"
+      ),
+      
+      actionButton(
+        inputId = "start",
+        label = tagList(
+          icon("calculator"),
+          "Run analysis"
+        ),
+        class = "btn-primary btn-lg",
+        width = "50%",
+        style = paste(
+          "font-weight: 700;",
+          "padding: 14px 28px;",
+          "border-radius: 8px;",
+          "box-shadow: 0 3px 8px rgba(0, 0, 0, 0.20);"
+        )
+      )
+    )
   })
   
   # ------------------------------------------------------------
-  # 3.3 Input data import and preprocessing
-  # Reads uploaded HDX-MS files, standardizes column names,
-  # filters invalid rows, and prepares the base analysis dataset
+  # Data import and preprocessing
   # ------------------------------------------------------------
   initialdata <- eventReactive(input$start, {
     req(
@@ -592,9 +744,6 @@ server <- function(input, output, session) {
     
     tryCatch({
       
-      # --------------------------------------------------------
-      # Input checks BEFORE reading files
-      # --------------------------------------------------------
       if (length(lt) != tp) {
         stop_user(
           "You entered ", length(lt),
@@ -615,9 +764,6 @@ server <- function(input, output, session) {
         stop_user("Number of protein states must be at least 2.")
       }
       
-      # --------------------------------------------------------
-      # 3.3.1 Read and normalize input format
-      # --------------------------------------------------------
       if (length(input$datacheck) == 0) {
         rawdata <- read.csv(
           input$hdexaminerfile$datapath,
@@ -725,16 +871,10 @@ server <- function(input, output, session) {
       
       raw_rows <- nrow(HDXdata)
       
-      # --------------------------------------------------------
-      # 3.3.2 Remove rows with excessive missing values
-      # --------------------------------------------------------
       HDXdata <- HDXdata[
         rowSums(is.na(HDXdata[, 7:((tp * rp) + 6)])) <= (tp * rp) - rp,
       ]
       
-      # --------------------------------------------------------
-      # 3.3.3 Keep only peptides observed in all states
-      # --------------------------------------------------------
       HDXdata <- HDXdata %>%
         group_by(Sequence, Charge) %>%
         filter(n_distinct(State) == st)
@@ -750,9 +890,6 @@ server <- function(input, output, session) {
       HDXdata <- HDXdata[, -6]
       HDXdata <- data.frame(HDXdata)
       
-      # --------------------------------------------------------
-      # 3.3.4 Rename uptake columns using labeling times/replicates
-      # --------------------------------------------------------
       if ((5 + tp * rp) > ncol(HDXdata)) {
         stop_user(
           "The input file does not contain enough uptake columns for ",
@@ -766,9 +903,6 @@ server <- function(input, output, session) {
       
       shinyjs::show("functional")
       
-      # --------------------------------------------------------
-      # 3.3.5 Build simple validation diagnostics
-      # --------------------------------------------------------
       uptake_cols <- grep("s_$|s_[0-9]+$", names(HDXdata), value = FALSE)
       if (length(uptake_cols) == 0) {
         uptake_cols <- which(grepl("s_", names(HDXdata), fixed = TRUE))
@@ -815,9 +949,8 @@ server <- function(input, output, session) {
     }, error = function(e) {
       set_app_error(
         format_user_error("Could not process input files", e)
-       )
+      )
       
-      # Fallback to last successful result if it exists
       last_good <- last_initialdata()
       if (!is.null(last_good)) {
         return(last_good)
@@ -829,8 +962,7 @@ server <- function(input, output, session) {
   
   
   # ------------------------------------------------------------
-  # 3.4 Data validation summary
-  # Generates a quick QC summary after input preprocessing
+  # Data validation summary
   # ------------------------------------------------------------
   output$validation_summary <- renderUI({
     req(initialdata(), input$fastafile)
@@ -958,9 +1090,6 @@ server <- function(input, output, session) {
     )
   })
   
-  # ------------------------------------------------------------
-  # 3.5 Input consistency checks and selector updates
-  # ------------------------------------------------------------
   observe({
     if (length(input$datacheck) == 2) {
       showModal(modalDialog(
@@ -992,7 +1121,7 @@ server <- function(input, output, session) {
   })
   
   # ------------------------------------------------------------
-  # 3.6 Main analysis reactive
+  # Main HDX analysis
   # ------------------------------------------------------------
   variables <- reactive({
     req(initialdata(), input$state1, input$state2, input$state1 != input$state2)
@@ -1008,9 +1137,6 @@ server <- function(input, output, session) {
       sl <- significancelevel()
       cd <- cantdeut()
       
-      # ----------------------------
-      # 3.6.1 Load FASTA sequence
-      # ----------------------------
       sequence <- read.fasta(
         input$fastafile$datapath,
         seqtype = "AA",
@@ -1027,9 +1153,6 @@ server <- function(input, output, session) {
       withProgress(message = "Analyzing data", value = 0, {
         incProgress(1 / 10)
         
-        # ----------------------------
-        # 3.6.2 Split input table by selected states
-        # ----------------------------
         HDXdata <- initialdata()$HDXdata
         HDXdata$State <- factor(HDXdata$State, levels = unique(HDXdata$State))
         HDXdatastates <- list()
@@ -1051,9 +1174,6 @@ server <- function(input, output, session) {
           }
         }
         
-        # ----------------------------
-        # 3.6.3 Build qFeatures objects
-        # ----------------------------
         data <- add_column(initialdata()$HDXdata, initialdata()$pepcharge, .after = "Sequence")
         data <- data %>% dplyr::relocate(Charge, .after = Sequence)
         TF1 <- data
@@ -1070,23 +1190,44 @@ server <- function(input, output, session) {
         
         incProgress(3 / 10)
         
-        # ----------------------------
-        # 3.6.4 Build heatmap input
-        # ----------------------------
-        heatmap <- pheatmap(
-          t(assay(HDXqf)),
-          cluster_rows = FALSE,
-          cluster_cols = FALSE,
-          color = brewer.pal(n = 9, name = "BuPu"),
-          main = "Protein: Deuterium Incorporation",
-          fontsize = 8,
-          legend_breaks = c(0, 1, 2, 3, 4, 5, 6, max(assay(HDXqf))),
-          legend_labels = c("0", "1", "2", "3", "4", "5", "6", "Incorporation")
+        heatmap_data <- t(assay(HDXqf))
+        
+        heatmap_min <- min(heatmap_data, na.rm = TRUE)
+        heatmap_max <- max(heatmap_data, na.rm = TRUE)
+        
+        heatmap_breaks <- seq(
+          from = heatmap_min,
+          to = heatmap_max,
+          length.out = 8
         )
         
-        # ----------------------------
-        # 3.6.5 Add mean/SD columns per state
-        # ----------------------------
+        legend_midpoints <- (
+          heatmap_breaks[-1] +
+            heatmap_breaks[-length(heatmap_breaks)]
+        ) / 2
+        
+        heatmap <- pheatmap(
+          heatmap_data,
+          cluster_rows = FALSE,
+          cluster_cols = FALSE,
+          color = brewer.pal(
+            n = 7,
+            name = "BuPu"
+          ),
+          breaks = heatmap_breaks,
+          main = "Deuterium Incorporation Heatmap",
+          fontsize = 7,
+          fontsize_row = 9,
+          cellheight = 15,
+          legend = TRUE,
+          legend_breaks = legend_midpoints,
+          legend_labels = format(
+            round(legend_midpoints, digits = 1),
+            nsmall = 1,
+            trim = TRUE
+          )
+        )
+        
         HDXdatastates <- .add_mean_sd(
           HDXdatastates = HDXdatastates,
           timepoints = tp,
@@ -1109,9 +1250,6 @@ server <- function(input, output, session) {
         
         incProgress(4 / 10)
         
-        # ----------------------------
-        # 3.6.6 Compute pooled SD and significance threshold
-        # ----------------------------
         pooledSD <- .calc_pooled_sd(HDXdatastates, timepoints = tp, replicates = rp)
         SEM <- sqrt(2 * (pooledSD^2) / rp)
         threshold <- qt(p = sl / 2, df = (2 * rp) - 2, lower.tail = FALSE) * SEM
@@ -1125,10 +1263,8 @@ server <- function(input, output, session) {
         )
         
         parameters[5, 1] <- "Peptides presenting protection and deprotection at different labeling times are colored yellow (Check data in HDExaminer)"
+        parameters[6,1] <- "Bold numbers are the indivisual measured considered significant by the hybrid significant test"
         
-        # ----------------------------
-        # 3.6.7 Compute peptide-level statistics
-        # ----------------------------
         stats_out <- .compute_stats(
           HDXdatastates = HDXdatastates,
           timepoints = tp,
@@ -1143,9 +1279,6 @@ server <- function(input, output, session) {
         
         incProgress(5 / 10)
         
-        # ----------------------------
-        # 3.6.8 Classify significance and build clustering inputs
-        # ----------------------------
         listtestresults <- .classify_significance(
           listtestresults = listtestresults,
           timepoints = tp,
@@ -1170,9 +1303,6 @@ server <- function(input, output, session) {
         
         incProgress(8 / 10)
         
-        # ----------------------------
-        # 3.6.9 Final clustering assignments and reporting objects
-        # ----------------------------
         for (l in 1:nrow(HDXdatastates[[1]])) {
           for (m in 1:tp) {
             cluster_col <- (m * 3) + 3
@@ -1229,11 +1359,20 @@ server <- function(input, output, session) {
         }
         
         colnames(clusteringresults)[(3 * tp) + 5] <- "Highest significant cluster in peptide"
+        cluster_centres <- as.numeric(
+          kmeansclust$centers
+        )
+        cluster_order <- order(
+          abs(cluster_centres)
+        )
+        ordered_cluster_sizes <- kmeansclust$size[
+          cluster_order
+        ]
         
         a <- ncol(clusteringresults)
         clusteringresults[1, a + 1] <- "Cluster sizes"
         colnames(clusteringresults)[a + 1] <- ""
-        clusteringresults[2, (a + 1):(a + 3)] <- kmeansclust$size
+        clusteringresults[2, (a + 1):(a + 3)] <- ordered_cluster_sizes
         colnames(clusteringresults)[a + 2] <- ""
         colnames(clusteringresults)[a + 3] <- ""
         clusteringresults[3, a + 1] <- "Cluster 1 (abs values)"
@@ -1292,7 +1431,7 @@ server <- function(input, output, session) {
   })
   
   # ------------------------------------------------------------
-  # 3.7 Heatmap outputs and download
+  # Heatmap output and download
   # ------------------------------------------------------------
   output$heatmap <- renderPlot({
     req(variables())
@@ -1303,13 +1442,50 @@ server <- function(input, output, session) {
     filename = function() {
       paste0("Heat map", input$heattype)
     },
+    
     content = function(file) {
-      ggsave(file, variables()$heatmap, height = 7, width = 15)
+      req(variables()$heatmap)
+      
+      file_type <- tolower(input$heattype)
+      
+      if (file_type == ".pdf") {
+        grDevices::pdf(
+          file = file,
+          width = 20,
+          height = 12,
+          onefile = TRUE
+        )
+        
+      } else if (file_type == ".svg") {
+        svglite::svglite(
+          file = file,
+          width = 20,
+          height = 12
+        )
+        
+      } else if (file_type == ".eps") {
+        grDevices::postscript(
+          file = file,
+          width = 20,
+          height = 12,
+          horizontal = FALSE,
+          onefile = FALSE,
+          paper = "special"
+        )
+        
+      } else {
+        stop("Unsupported heatmap file type.")
+      }
+      
+      grid::grid.newpage()
+      grid::grid.draw(variables()$heatmap$gtable)
+      
+      grDevices::dev.off()
     }
   )
   
   # ------------------------------------------------------------
-  # 3.8 Functional fitting section
+  # Functional fitting
   # ------------------------------------------------------------
   realfit <- reactiveVal(value = 1)
   
@@ -1372,9 +1548,6 @@ server <- function(input, output, session) {
         suball_peptides <- rownames(variables()$subHDXqf)[[1]]
       }
       
-      # ----------------------------
-      # 3.8.1 Build starting parameter list
-      # ----------------------------
       if (input$selectedeq == "equationwithd") {
         starting_parameters <- list(a = input$a_input, b = input$b_input, d = input$d_input, p = input$p_input)
       } else if (input$selectedeq == "equationwithdwithoutP") {
@@ -1390,9 +1563,6 @@ server <- function(input, output, session) {
       withProgress(message = "Fitting data", min = 0, max = 1, {
         incProgress(1 / 10)
         
-        # ----------------------------
-        # 3.8.2 Run hdxstats fitting
-        # ----------------------------
         results <- .fit_model(
           HDXqf = variables()$HDXqf,
           all_peptides = all_peptides,
@@ -1411,9 +1581,6 @@ server <- function(input, output, session) {
         
         incProgress(6 / 10)
         
-        # ----------------------------
-        # 3.8.3 Build fitted-plot outputs
-        # ----------------------------
         graphics_kinetics <- hdxstats::visualise_hdx_data(results, type = "kinetics")
         graphics_forest <- if (st == 2) {
           hdxstats::visualise_hdx_data(results, type = "forest")
@@ -1457,9 +1624,127 @@ server <- function(input, output, session) {
       }
     })
   })
-  
   # ------------------------------------------------------------
-  # 3.9 Statistical summary strip and fitted peptide outputs
+  # Functional analysis raw results
+  # ------------------------------------------------------------
+  functional_raw_results <- reactive({
+    req(fitting())
+    
+    raw_results <- fitting()$fittingparameters
+    
+    validate(
+      need(
+        !is.null(raw_results),
+        "No raw functional-analysis results are available."
+      )
+    )
+    
+    raw_results <- as.data.frame(
+      raw_results,
+      check.names = FALSE
+    )
+    
+    validate(
+      need(
+        nrow(raw_results) > 0,
+        "The functional analysis did not return any results."
+      )
+    )
+    
+    # Preserve peptide identifiers currently stored as row names.
+    peptide_ids <- rownames(raw_results)
+    
+    if (
+      !is.null(peptide_ids) &&
+      !identical(
+        peptide_ids,
+        as.character(seq_len(nrow(raw_results)))
+      )
+    ) {
+      raw_results <- data.frame(
+        Peptide = peptide_ids,
+        raw_results,
+        check.names = FALSE,
+        row.names = NULL
+      )
+    }
+    
+    raw_results
+  })
+  output$functional_raw_results_table <- DT::renderDT({
+    req(fitting())
+    
+    # Prevent old fitting results from being displayed after the
+    # selected reference or comparison state has changed.
+    validate(
+      need(
+        counter() == 0,
+        paste(
+          "The reference or comparison state has changed.",
+          "Please refit the data to update the raw results."
+        )
+      )
+    )
+    
+    raw_results <- functional_raw_results()
+    
+    numeric_columns <- vapply(
+      raw_results,
+      is.numeric,
+      FUN.VALUE = logical(1)
+    )
+    
+    table_output <- DT::datatable(
+      raw_results,
+      rownames = FALSE,
+      filter = "top",
+      extensions = "Buttons",
+      class = "stripe hover compact functional-raw-table",
+      selection = "single",
+      
+      options = list(
+        dom = "Bfrtip",
+        
+        buttons = list(
+          list(
+            extend = "copy",
+            text = "Copy"
+          ),
+          list(
+            extend = "csv",
+            text = "CSV",
+            filename = "Kingfisher_functional_raw_results"
+          ),
+          list(
+            extend = "excel",
+            text = "Excel",
+            filename = "Kingfisher_functional_raw_results"
+          )
+        ),
+        
+        paging = FALSE,
+        scrollX = TRUE,
+        scrollY = "600px",
+        scrollCollapse = FALSE,
+        deferRender = TRUE,
+        autoWidth = TRUE
+      )
+    )
+    
+    # Display numerical results consistently without modifying
+    # the values in the downloadable table.
+    if (any(numeric_columns)) {
+      table_output <- DT::formatRound(
+        table_output,
+        columns = names(raw_results)[numeric_columns],
+        digits = 4
+      )
+    }
+    
+    table_output
+  })
+  # ------------------------------------------------------------
+  # Statistical summary and fitted peptide outputs
   # ------------------------------------------------------------
   output$stat_summary_strip <- renderUI({
     req(variables(), input$state1, input$state2)
@@ -1547,9 +1832,6 @@ server <- function(input, output, session) {
     )
   })
   
-  # ------------------------------------------------------------
-  # 3.9.1 Single fitted peptide plot
-  # ------------------------------------------------------------
   singlefittedplot <- reactive({
     req(fitting())
     
@@ -1665,19 +1947,19 @@ server <- function(input, output, session) {
     }
   )
   
-  # ------------------------------------------------------------
-  # 3.10 Manhattan plot section
-  # ------------------------------------------------------------
   observe({
     req(initialdata())
     updateSelectInput(
       session,
       "seltimemanhattan",
-      label = "Select labeling time:",
+      label = "",
       choices = as.numeric(unlist(strsplit(input$labelingtimepoints, ",")))
     )
   })
   
+  # ------------------------------------------------------------
+  # Manhattan plot
+  # ------------------------------------------------------------
   manhattan <- reactive({
     req(fitting())
     
@@ -1717,21 +1999,61 @@ server <- function(input, output, session) {
     signs <- inner_join(diffdata, df)
     names <- inner_join(data, df)
     all <- inner_join(signs, names)
+    all$plot_effect <- dplyr::case_when(
+      is.na(all$ebayes.fdr) | is.na(all$diffdata) ~ "No significant difference",
+      
+      all$ebayes.fdr < input$significancelevel &
+        all$diffdata < 0 ~ "Deprotected",
+      
+      all$ebayes.fdr < input$significancelevel &
+        all$diffdata > 0 ~ "Protected",
+      
+      TRUE ~ "No significant difference"
+    )
     all <- all %>% distinct(names, .keep_all = TRUE)
-    
-    manhplot <- ggplot(all, aes(x = 1:nrow(all), y = -log10(ebayes.fdr), color = factor(as.vector(sign(diffdata))))) +
-      geom_point(size = 3.5) +
+    all$tooltip <- paste0(
+      "Sequence: ", all$Sequence,
+      "<br>Residues: ", all$Start, "-", all$End,
+      "<br>Charge: ", all$Charge,
+      "<br>Labelling time: ", input$seltimemanhattan, " s",
+      "<br>Uptake difference: ", round(all$diffdata, 3),
+      "<br>-log ebayes FDR : ", signif(-log10(all$ebayes.fdr), 3),
+      "<br>Effect: ",
+      dplyr::case_when(
+        is.na(all$ebayes.fdr) | is.na(all$diffdata) ~ "Not available",
+        
+        all$ebayes.fdr < input$significancelevel &
+          all$diffdata < 0 ~ "Significantly deprotected",
+        
+        all$ebayes.fdr < input$significancelevel &
+          all$diffdata > 0 ~ "Significantly protected",
+        
+        TRUE ~ "No significant difference"
+      )
+    )
+    manhplot <- ggplot(all, aes(x = 1:nrow(all), y = -log10(ebayes.fdr), color = plot_effect)) +
+      suppressWarnings(
+        geom_point(
+          aes(text = tooltip),
+          size = 2
+        )
+      ) +
       scale_color_manual(
-        breaks = c(-1, 1, 0),
-        values = c(input$colorflex, input$colorprot, "gray"),
-        labels = c("deprotected", "protected", "no difference")
+        values = c(
+          "Deprotected" = input$colorflex,
+          "Protected" = input$colorprot,
+          "No significant difference" = "gray"
+        ),
+        breaks = c(
+          "Deprotected",
+          "Protected",
+          "No significant difference"
+        )
       ) +
       scale_x_continuous(
         expand = c(0, 1.2),
-        guide = guide_axis(n.dodge = 3),
-        breaks = 1:length(all$fitcomplete),
-        labels = all$peptide
-      ) +
+        breaks = scales::breaks_pretty(n = 15)
+        ) +
       theme_classic() +
       geom_hline(
         yintercept = -log10(input$significancelevel),
@@ -1739,7 +2061,7 @@ server <- function(input, output, session) {
         colour = "red",
         linewidth = 2
       ) +
-      xlab("Peptide") +
+      xlab("Peptide number") +
       ylab("-log(ebayes FDR)") +
       theme(
         axis.text.x = element_text(size = 10, angle = 90, vjust = 0.5, hjust = 1),
@@ -1755,17 +2077,65 @@ server <- function(input, output, session) {
     return(manhplot)
   })
   
-  output$manhattanplot <- renderPlot({
+  output$manhattanplot <- plotly::renderPlotly({
     test <- counter()
-    text <- paste("\n Your reference/comparison states have changed. Please refit the data.\n")
     
     if (test != 0) {
-      ggplot() +
-        annotate("text", x = 4, y = 25, size = 10, label = text) +
+      message_plot <- ggplot() +
+        annotate(
+          "text",
+          x = 4,
+          y = 25,
+          size = 10,
+          label = paste(
+            "\nYour reference/comparison states have changed.",
+            "Please refit the data.\n"
+          )
+        ) +
         theme_void()
-    } else {
-      print(manhattan())
+      
+      return(
+        plotly::ggplotly(message_plot)
+      )
     }
+    
+    req(manhattan())
+    manhattan_plot <- manhattan()
+    
+    peptide_labels <- as.character(
+      manhattan_plot$data$peptide
+    )
+    
+    plotly::ggplotly(
+      manhattan_plot,
+      tooltip = "text",
+      source = "manhattan"
+    ) %>%
+      plotly::layout(
+        dragmode = "zoom",
+        
+        margin = list(
+          b = 60
+        ),
+        
+        xaxis = list(
+          title = list(text = "Peptide number"),
+          showticklabels = TRUE,
+          tickmode = "auto",
+          tickformat = "d",
+          tickangle = 0,
+          tickfont = list(size = 11),
+          automargin = TRUE
+        )
+      ) %>%
+      plotly::config(
+        displaylogo = FALSE,
+        modeBarButtonsToRemove = c(
+          "select2d",
+          "lasso2d",
+          "autoScale2d"
+        )
+      )
   })
   
   output$manhattanbutton <- downloadHandler(
@@ -1782,9 +2152,6 @@ server <- function(input, output, session) {
     }
   )
   
-  # ------------------------------------------------------------
-  # 3.11 Volcano plot and clustering histogram
-  # ------------------------------------------------------------
   observe({
     if (input$clusteringsel == TRUE) shinyjs::show("panel")
     if (input$clusteringsel == FALSE) shinyjs::hide("panel")
@@ -1794,6 +2161,9 @@ server <- function(input, output, session) {
     shinyjs::show("panel2")
   })
   
+  # ------------------------------------------------------------
+  # Volcano plot and clustering histogram
+  # ------------------------------------------------------------
   volcanoplot <- reactive({
     req(variables())
     
@@ -1840,13 +2210,18 @@ server <- function(input, output, session) {
           "<br>Class: ", effect_vals
         )
         
+        peptide_vals <- suppressWarnings(
+          as.numeric(listtestresults$pepnumber)
+        )
+        
         if (input$clusteringsel == TRUE) {
           geom_point(
             aes(
               x = clusteringresults[, (f * 3) + 2],
               y = -log10(clusteringresults[, (f * 3) + 4]),
               color = factor(clusteringresults[, (f * 3) + 3]),
-              text = tooltip_vals
+              text = tooltip_vals,
+              key = peptide_vals
             ),
             na.rm = TRUE
           )
@@ -1855,7 +2230,8 @@ server <- function(input, output, session) {
             aes(
               x = clusteringresults[, (f * 3) + 2],
               y = -log10(clusteringresults[, (f * 3) + 4]),
-              text = tooltip_vals
+              text = tooltip_vals,
+              key = peptide_vals
             ),
             na.rm = TRUE,
             color = "black"
@@ -1899,13 +2275,60 @@ server <- function(input, output, session) {
   output$volcanoplot <- renderPlotly({
     req(volcanoplot())
     
-    ggplotly(volcanoplot(), tooltip = "text") %>%
-      layout(dragmode = "zoom") %>%
+    shinyjs::runjs(
+      "$('#volcano_loader').css('display', 'flex');"
+    )
+    
+    p <- ggplotly(
+      volcanoplot(),
+      tooltip = "text",
+      source = "volcano"
+    ) %>%
+      layout(
+        dragmode = "zoom"
+      ) %>%
       config(
         displaylogo = FALSE,
-        modeBarButtonsToRemove = c("select2d", "lasso2d", "autoScale2d")
+        modeBarButtonsToRemove = c(
+          "select2d",
+          "lasso2d",
+          "autoScale2d"
+        )
       )
+    
+    p <- plotly::event_register(
+      p,
+      "plotly_click"
+    )
+    
+    p
   })
+  
+  observeEvent(
+    input[["plotly_click-volcano"]],
+    {
+      click_data <- input[["plotly_click-volcano"]]
+      
+      # Convert Plotly JSON input into an R object
+      if (is.character(click_data)) {
+        click_data <- jsonlite::fromJSON(
+          click_data,
+          simplifyVector = TRUE
+        )
+      }
+      
+      req(!is.null(click_data$key))
+      
+      peptide_number <- suppressWarnings(
+        as.numeric(click_data$key[1])
+      )
+      
+      req(!is.na(peptide_number))
+      
+      open_uptake_peptide(peptide_number)
+    },
+    ignoreInit = TRUE
+  )
   
   output$binsize <- renderUI({
     req(input$clusteringsel == TRUE)
@@ -2005,9 +2428,9 @@ server <- function(input, output, session) {
       )
     }
   )
- 
+  
   # ------------------------------------------------------------
-  # 3.12 Global woods plot section
+  # Global Woods plot
   # ------------------------------------------------------------
   woods_zoom <- reactiveValues(x = NULL, y = NULL)
   
@@ -2062,6 +2485,10 @@ server <- function(input, output, session) {
   output$globwoodsplot <- renderPlotly({
     req(variables())
     
+    shinyjs::runjs(
+      "$('#global_woods_loader').css('display', 'flex');"
+    )
+    
     df <- as.data.frame(variables()$listtestresults, stringsAsFactors = FALSE)
     sequence <- as.character(variables()$sequence)
     
@@ -2092,7 +2519,9 @@ server <- function(input, output, session) {
       "5"  = to_hex_color("yellow")
     )
     
-    p <- plotly::plot_ly()
+    p <- plotly::plot_ly(
+      source = "global_woods"
+    )
     
     for (i in seq_len(nrow(df))) {
       sig_i <- df$SignificantResults[i]
@@ -2128,36 +2557,68 @@ server <- function(input, output, session) {
           fillcolor = fill_col,
           line = list(color = "black", width = 0.5),
           text = hover_txt,
+          customdata = rep(df$pepnumber[i], 5),
           hoverinfo = "text",
           hoveron = "fills",
           showlegend = FALSE
         )
+      p <- p %>%
+        plotly::add_markers(
+          x = df$pepnumber[i],
+          y = mean(c(df$Start[i], df$End[i])),
+          customdata = df$pepnumber[i],
+          text = hover_txt,
+          hoverinfo = "text",
+          marker = list(
+            size = 18,
+            color = fill_col,
+            opacity = 0.01,
+            line = list(
+              color = "rgba(0,0,0,0)",
+              width = 0
+            )
+          ),
+          hoverlabel = list(
+            bgcolor = fill_col,
+            bordercolor = "black",
+            font = list(
+              color = if (sig_i == "5") "black" else "white"
+            )
+          ),
+          showlegend = FALSE,
+          inherit = FALSE
+        )
+      
     }
     
-    p %>%
+    p <- p %>%
       plotly::layout(
         showlegend = FALSE,
         hovermode = "closest",
         dragmode = "zoom",
         margin = list(l = 60, r = 20, t = 20, b = 50),
         xaxis = list(
-          title = "Peptide number",
+          title = list(text="Peptide number",
+                       font = list(size = 20)),
           ticks = "outside",
+          tickfont = list(size = 20),
           showgrid = FALSE,
           zeroline = FALSE,
           showline = TRUE,
           linecolor = "black",
-          linewidth = 1,
+          linewidth = 2,
           range = c(min(df$pepnumber, na.rm = TRUE) - 1, max(df$pepnumber, na.rm = TRUE) + 1)
         ),
         yaxis = list(
-          title = "Protein residue",
+          title = list(text="Protein residue",
+                       font = list(size = 20)),
           ticks = "outside",
+          tickfont = list(size = 20),
           showgrid = FALSE,
           zeroline = FALSE,
           showline = TRUE,
           linecolor = "black",
-          linewidth = 1,
+          linewidth = 2,
           range = c(0, nchar(sequence) + 5)
         )
       ) %>%
@@ -2165,7 +2626,39 @@ server <- function(input, output, session) {
         displaylogo = FALSE,
         modeBarButtonsToRemove = c("select2d", "lasso2d", "autoScale2d")
       )
+    
+    p <- plotly::event_register(
+      p,
+      "plotly_click"
+    )
+    
+    p
   })
+  
+  observeEvent(
+    input[["plotly_click-global_woods"]],
+    {
+      click_data <- input[["plotly_click-global_woods"]]
+      
+      if (is.character(click_data)) {
+        click_data <- jsonlite::fromJSON(
+          click_data,
+          simplifyVector = TRUE
+        )
+      }
+      
+      req(!is.null(click_data$customdata))
+      
+      peptide_number <- suppressWarnings(
+        as.numeric(click_data$customdata[1])
+      )
+      
+      req(!is.na(peptide_number))
+      
+      open_uptake_peptide(peptide_number)
+    },
+    ignoreInit = TRUE
+  )
   
   output$globwoodstype <- renderUI({
     req(woodsplots())
@@ -2200,9 +2693,6 @@ server <- function(input, output, session) {
     }
   )
   
-  # ------------------------------------------------------------
-  # 3.13 Woods-by-timepoint section
-  # ------------------------------------------------------------
   observe({
     req(
       input$hdexaminerfile,
@@ -2217,6 +2707,9 @@ server <- function(input, output, session) {
     updateSelectInput(session, "timepoint", label = "Select labeling time:", choices = labelingtimepoints())
   })
   
+  # ------------------------------------------------------------
+  # Woods plots by labeling time
+  # ------------------------------------------------------------
   woodsbytimepoint <- reactive({ # wood's plots by time point
     req(variables())
     
@@ -2237,7 +2730,6 @@ server <- function(input, output, session) {
     
     for (a in 1:timepoints()) {
       
-      # Create fixed vectors for this specific timepoint
       delta_values <- as.numeric(listtestresults[, (2 * a) + 3])
       p_values <- as.numeric(listtestresults[, (2 * a) + 4])
       
@@ -2257,6 +2749,9 @@ server <- function(input, output, session) {
       color1 <- as.character(color1)
       
       plotdata <- data.frame(
+        pepnumber = suppressWarnings(
+          as.numeric(listtestresults$pepnumber)
+        ),
         Start = listtestresults$Start,
         End = listtestresults$End,
         delta = delta_values,
@@ -2267,7 +2762,8 @@ server <- function(input, output, session) {
       )
       
       plotdata$tooltip <- paste0(
-        "Sequence: ", plotdata$Sequence,
+        "Peptide: ", plotdata$pepnumber,
+        "<br>Sequence: ", plotdata$Sequence,
         "<br>Residues: ", plotdata$Start, "-", plotdata$End,
         "<br>ΔHX: ", round(plotdata$delta, 3),
         "<br>Time: ", labelingtimepoints()[a], " s"
@@ -2281,7 +2777,8 @@ server <- function(input, output, session) {
             ymin = ymin,
             ymax = ymax,
             fill = color1,
-            text = tooltip
+            text = tooltip,
+            key = pepnumber
           ),
           color = "black",
           linewidth = 0.15,
@@ -2312,6 +2809,10 @@ server <- function(input, output, session) {
   output$woodsbytimepointplot <- renderPlotly({
     req(woodsbytimepoint(), input$timepoint)
     
+    shinyjs::runjs(
+      "$('#woods_timepoint_loader').css('display', 'flex');"
+    )
+    
     wanted <- as.numeric(input$timepoint)
     number <- match(wanted, labelingtimepoints())
     
@@ -2320,14 +2821,17 @@ server <- function(input, output, session) {
     )
     
     plots <- woodsbytimepoint()
-    p <- plotly::ggplotly(plots[[number]], tooltip = "text")
+    p <- plotly::ggplotly(
+      plots[[number]],
+      tooltip = "text",
+      source = "woods_timepoint"
+    )
     
-    # Hide legend if plotly recreates it
     for (i in seq_along(p$x$data)) {
       p$x$data[[i]]$showlegend <- FALSE
     }
     
-    p %>%
+    p <- p %>%
       plotly::layout(
         showlegend = FALSE,
         dragmode = "zoom",
@@ -2353,7 +2857,39 @@ server <- function(input, output, session) {
         displaylogo = FALSE,
         modeBarButtonsToRemove = c("select2d", "lasso2d", "autoScale2d")
       )
+    
+    p <- plotly::event_register(
+      p,
+      "plotly_click"
+    )
+    
+    p
   })
+  
+  observeEvent(
+    input[["plotly_click-woods_timepoint"]],
+    {
+      click_data <- input[["plotly_click-woods_timepoint"]]
+      
+      if (is.character(click_data)) {
+        click_data <- jsonlite::fromJSON(
+          click_data,
+          simplifyVector = TRUE
+        )
+      }
+      
+      req(!is.null(click_data$key))
+      
+      peptide_number <- suppressWarnings(
+        as.numeric(click_data$key[1])
+      )
+      
+      req(!is.na(peptide_number))
+      
+      open_uptake_peptide(peptide_number)
+    },
+    ignoreInit = TRUE
+  )
   
   output$woodsbytimepointtype <- renderUI({
     req(woodsbytimepoint())
@@ -2394,7 +2930,7 @@ server <- function(input, output, session) {
   )
   
   # ------------------------------------------------------------
-  # 3.14 Digestion efficiency section
+  # Digestion efficiency
   # ------------------------------------------------------------
   digestion <- reactive({
     req(variables())
@@ -2527,8 +3063,6 @@ server <- function(input, output, session) {
   })
   outputOptions(output, "digestionplot", suspendWhenHidden = FALSE)
   
-  outputOptions(output, "digestionplot", suspendWhenHidden = FALSE)
-  
   output$digestiontype <- renderUI({
     req(digestion())
     selectInput("digestiontypes", label = NULL, choices = c(".pdf", ".svg", ".eps"), selected = ".pdf")
@@ -2560,7 +3094,7 @@ server <- function(input, output, session) {
   })
   
   # ------------------------------------------------------------
-  # 3.15 Peptide map section
+  # Peptide maps
   # ------------------------------------------------------------
   peptidemap <- reactive({
     req(variables())
@@ -2570,19 +3104,137 @@ server <- function(input, output, session) {
     shinyjs::show("pep2")
     
     HDXdatastates <- variables()$HDXdatastates
-    sequence <- variables()$sequence
+    sequence <- paste0(as.character(variables()$sequence), collapse = "")
+    sequence <- gsub("\\s+", "", sequence)
+    
+    sequence_length <- stringr::str_length(sequence)
+    features <- structural_features()
+    if (nrow(features) > 0) {
+      
+      features$Start <- suppressWarnings(
+        as.numeric(features$Start)
+      )
+      
+      features$End <- suppressWarnings(
+        as.numeric(features$End)
+      )
+      
+      features <- features[
+        !is.na(features$Start) &
+          !is.na(features$End) &
+          features$Start >= 1 &
+          features$End >= features$Start &
+          features$Start <= sequence_length &
+          features$End <= sequence_length,
+        ,
+        drop = FALSE
+      ]
+    }
     
     HDXdatastates[[1]] <- HDXdatastates[[1]][, -1]
     pepmap <- HDXdatastates[[1]][, 1:3]
+    
+    pepmap[, 1] <- suppressWarnings(as.numeric(pepmap[, 1]))
+    pepmap[, 2] <- suppressWarnings(as.numeric(pepmap[, 2]))
+    pepmap[, 3] <- suppressWarnings(as.numeric(pepmap[, 3]))
+    
+    # Identify peptides with valid coordinates within the FASTA sequence
+    valid_peptides <- (
+      !is.na(pepmap[, 2]) &
+        !is.na(pepmap[, 3]) &
+        pepmap[, 2] >= 1 &
+        pepmap[, 3] >= pepmap[, 2] &
+        pepmap[, 2] <= sequence_length &
+        pepmap[, 3] <= sequence_length
+    )
+    
+    n_excluded_peptides <- sum(!valid_peptides)
+    
+    # Keep the excluded peptide information for the notification
+    excluded_peptides <- pepmap[!valid_peptides, , drop = FALSE]
+    
+    if (n_excluded_peptides > 0) {
+      
+      excluded_ranges <- paste0(
+        excluded_peptides[, 2],
+        "-",
+        excluded_peptides[, 3],
+        collapse = ", "
+      )
+      
+      showNotification(
+        tags$div(
+          tags$b(
+            paste0(
+              n_excluded_peptides,
+              ifelse(
+                n_excluded_peptides == 1,
+                " peptide was excluded from the peptide map.",
+                " peptides were excluded from the peptide map."
+              )
+            )
+          ),
+          tags$br(),
+          paste0(
+            "The uploaded FASTA contains ",
+            sequence_length,
+            " residues, but the following experimental peptide coordinates ",
+            "fall partially or completely outside this range: ",
+            excluded_ranges,
+            "."
+          )
+        ),
+        id = "peptide_map_fasta_warning",
+        type = "warning",
+        duration = 12,
+        closeButton = TRUE
+      )
+      
+    } else {
+      removeNotification("peptide_map_fasta_warning")
+    }
+    
+    # Ignore peptides that fall partially or completely outside the FASTA
+    pepmap <- pepmap[valid_peptides, , drop = FALSE]
+    
+    validate(
+      need(
+        nrow(pepmap) > 0,
+        paste0(
+          "The peptide map cannot be generated because none of the ",
+          "experimental peptides fall within the uploaded FASTA sequence."
+        )
+      )
+    )
+    
     pepmap[, 4] <- rep(1, nrow(pepmap))
-    pepmap[, 1] <- as.numeric(pepmap[, 1])
-    pepmap[, 2] <- as.numeric(pepmap[, 2])
-    pepmap[, 3] <- as.numeric(pepmap[, 3])
+    
+    # Match each retained peptide to its statistical classification
+    statistical_results <- variables()$listtestresults
+    
+    statistical_class <- statistical_results$SignificantResults[
+      match(
+        pepmap[, 1],
+        suppressWarnings(as.numeric(statistical_results$pepnumber))
+      )
+    ]
+    
+    # Use statistical colours only when Statistics is selected
+    if (tolower(input$colorpep) == "statistical differences") {
+      pepmap$plot_color <- dplyr::case_when(
+        statistical_class == -1 ~ input$colorprot,
+        statistical_class == 1  ~ input$colorflex,
+        statistical_class == 5  ~ "yellow",
+        TRUE                    ~ "gray43"
+      )
+    } else {
+      pepmap$plot_color <- input$colorpep
+    }
     
     height <- list()
-    height[[1]] <- rep(0, str_length(sequence))
+    height[[1]] <- rep(0, sequence_length)
     
-    for (b in 1:nrow(pepmap)) {
+    for (b in seq_len(nrow(pepmap))) {
       c <- 1
       if (all(height[[c]][pepmap[b, 2]:pepmap[b, 3]] == 0)) {
         pepmap[b, 4] <- c
@@ -2604,60 +3256,440 @@ server <- function(input, output, session) {
       }
     }
     
-    coveragemap <- ggplot(data = pepmap) +
-      geom_rect(
-        aes(xmin = Start, xmax = End, ymin = pepmap[, 4] - 0.5, ymax = pepmap[, 4] + 0.5),
-        fill = input$colorpep,
-        color = "black",
-        linewidth = 0.07
-      ) +
-      theme(
-        axis.text.y = element_blank(),
-        axis.ticks.y = element_blank(),
-        axis.line.y = element_blank(),
-        axis.text = element_text(size = 8),
-        panel.background = element_rect(fill = "white", color = "white"),
-        panel.grid.major = element_line(color = "white"),
-        panel.grid.minor = element_line(color = "white"),
-        axis.line.x.top = element_line(color = "white"),
-        axis.text.x.top = element_text(face = "bold")
-      )
+    # ------------------------------------------------------------
+    # Position structural annotations above the peptide rectangles
+    # ------------------------------------------------------------
     
-    labels <- data.frame(
-      x = c(
-        seq(1, str_length(sequence), length.out = str_length(sequence)),
-        c(1, (1:(str_length(sequence) / 25)) * 25)
+    maximum_peptide_row <- max(
+      suppressWarnings(
+        as.numeric(pepmap[, 4])
       ),
-      label = c(
-        format(s2c(sequence), length.out = str_length(sequence)),
-        paste0("\n", c(1, (1:(str_length(sequence) / 25)) * 25))
+      na.rm = TRUE
+    )
+    
+    # Separation between the highest peptide row and structural features
+    feature_gap <- 3
+    
+    secondary_structure_y <- (
+      maximum_peptide_row + feature_gap
+    )
+    
+    binding_feature_y <- (
+      secondary_structure_y + 2
+    )
+    
+    # Structural tracks used across the complete map
+    occupied_feature_tracks <- numeric(0)
+    
+    if (nrow(features) > 0) {
+      
+      # Put every structural feature on the same track
+      features$Track <- secondary_structure_y
+      
+      features$Ymin <- features$Track - 0.95
+      features$Ymax <- features$Track + 0.95
+      
+      # Only one connector line is needed
+      occupied_feature_tracks <- secondary_structure_y
+      
+      plot_y_max <- max(
+        features$Ymax,
+        maximum_peptide_row + 0.5,
+        na.rm = TRUE
+      ) + 0.8
+      
+    } else {
+      
+      occupied_feature_tracks <- numeric(0)
+      
+      plot_y_max <- maximum_peptide_row + 1
+    }
+    
+    # ------------------------------------------------------------
+    # Calculate coverage using only retained peptides
+    # ------------------------------------------------------------
+    
+    covered_residues <- rep(
+      FALSE,
+      sequence_length
+    )
+    
+    for (b in seq_len(nrow(pepmap))) {
+      
+      covered_residues[
+        pepmap[b, 2]:pepmap[b, 3]
+      ] <- TRUE
+    }
+    
+    filtered_coverage <- round(
+      100 * sum(covered_residues) / sequence_length,
+      digits = 2
+    )
+    
+    filtered_peptide_count <- nrow(
+      pepmap
+    )
+    
+    # ------------------------------------------------------------
+    # Sequence letters and residue-number labels
+    # ------------------------------------------------------------
+    
+    residue_number_positions <- unique(
+      c(
+        1,
+        seq(
+          from = 25,
+          to = sequence_length,
+          by = 25
+        )
       )
     )
     
+    labels <- data.frame(
+      x = c(
+        seq_len(sequence_length),
+        residue_number_positions
+      ),
+      
+      label = c(
+        format(
+          s2c(sequence),
+          length.out = sequence_length
+        ),
+        
+        paste0(
+          "\n",
+          residue_number_positions
+        )
+      ),
+      
+      stringsAsFactors = FALSE
+    )
+    
+    # ------------------------------------------------------------
+    # Create detailed 100-residue peptide-map sections
+    # ------------------------------------------------------------
+    
     plots <- list()
-    for (d in 1:(ceiling(str_length(sequence) / 100))) {
-      plots[[d]] <- coveragemap +
-        scale_x_continuous(
-          breaks = labels$x,
-          labels = labels$label,
-          minor_breaks = NULL,
-          expand = c(0, 0),
-          limits = c(0, NA)
+    
+    number_of_sections <- ceiling(
+      sequence_length / 100
+    )
+    
+    for (d in seq_len(number_of_sections)) {
+      
+      section_start <- (
+        (d - 1) * 100
+      ) + 1
+      
+      # Final real residue within the current section
+      section_sequence_end <- min(
+        d * 100,
+        sequence_length
+      )
+      
+      # Every panel retains a fixed 100-residue display width
+      section_display_end <- (
+        section_start + 99
+      )
+      
+      # ----------------------------------------------------------
+      # Select and clip peptides crossing section boundaries
+      # ----------------------------------------------------------
+      
+      section_peptides <- pepmap[
+        pepmap$End >= section_start &
+          pepmap$Start <= section_sequence_end,
+        ,
+        drop = FALSE
+      ]
+      
+      section_peptides$PlotStart <- pmax(
+        section_peptides$Start,
+        section_start
+      )
+      
+      section_peptides$PlotEnd <- pmin(
+        section_peptides$End,
+        section_sequence_end
+      )
+      
+      # Preserve the row assigned before dividing into sections
+      section_peptides$PlotRow <- suppressWarnings(
+        as.numeric(
+          section_peptides[[4]]
+        )
+      )
+      
+      # ----------------------------------------------------------
+      # Base peptide rectangles
+      # ----------------------------------------------------------
+      
+      section_plot <- ggplot(
+        data = section_peptides
+      ) +
+        
+        geom_rect(
+          aes(
+            xmin = PlotStart,
+            xmax = PlotEnd,
+            ymin = PlotRow - 0.5,
+            ymax = PlotRow + 0.5,
+            fill = plot_color
+          ),
+          colour = "black",
+          linewidth = 0.07
         ) +
-        coord_cartesian(xlim = c(((d - 1) * 100) + 1, (d * 100)))
+        
+        scale_fill_identity() +
+        
+        theme(
+          axis.text.y = element_blank(),
+          axis.ticks.y = element_blank(),
+          axis.line.y = element_blank(),
+          
+          axis.text = element_text(
+            size = 8
+          ),
+          
+          panel.background = element_rect(
+            fill = "white",
+            colour = "white"
+          ),
+          
+          panel.grid.major = element_blank(),
+          panel.grid.minor = element_blank(),
+          
+          axis.line.x = element_line(
+            colour = "black",
+            linewidth = 0.5
+          ),
+          
+          axis.line.x.top = element_line(
+            colour = "black",
+            linewidth = 0.5
+          ),
+          
+          axis.ticks.x = element_line(
+            colour = "black",
+            linewidth = 0.5
+          ),
+          
+          axis.text.x.top = element_text(
+            face = "bold"
+          )
+        )
+      
+      # ----------------------------------------------------------
+      # Structural-feature connector lines
+      # ----------------------------------------------------------
+      
+      if (length(occupied_feature_tracks) > 0) {
+        
+        for (track_y in occupied_feature_tracks) {
+          
+          section_plot <- section_plot +
+            
+            annotate(
+              geom = "segment",
+              x = section_start,
+              xend = section_sequence_end,
+              y = track_y,
+              yend = track_y,
+              colour = "black",
+              linewidth = 0.3
+            )
+        }
+      }
+      
+      # ----------------------------------------------------------
+      # Structural-feature rectangles and labels
+      # ----------------------------------------------------------
+      
+      if (nrow(features) > 0) {
+        
+        section_features <- features[
+          features$End >= section_start &
+            features$Start <= section_sequence_end,
+          ,
+          drop = FALSE
+        ]
+        
+        if (nrow(section_features) > 0) {
+          
+          # Clip each structural feature at the section boundaries
+          section_features$PlotStart <- pmax(
+            section_features$Start,
+            section_start
+          )
+          
+          section_features$PlotEnd <- pmin(
+            section_features$End,
+            section_sequence_end
+          )
+          
+          # Midpoint of the complete, unclipped feature
+          section_features$FeatureMidpoint <- (
+            section_features$Start +
+              section_features$End
+          ) / 2
+          
+          # Draw every visible portion of the feature
+          section_plot <- section_plot +
+            
+            geom_rect(
+              data = section_features,
+              
+              mapping = aes(
+                xmin = PlotStart,
+                xmax = PlotEnd,
+                ymin = Ymin,
+                ymax = Ymax,
+                fill = Colour
+              ),
+              
+              inherit.aes = FALSE,
+              colour = "black",
+              linewidth = 0.5,
+              alpha = 0.9
+            )
+          
+          # Show each label only once, in the panel containing
+          # the midpoint of the complete structural feature
+          section_feature_labels <- section_features[
+            section_features$FeatureMidpoint >= section_start &
+              section_features$FeatureMidpoint <= section_sequence_end,
+            ,
+            drop = FALSE
+          ]
+          
+          if (nrow(section_feature_labels) > 0) {
+            
+            section_feature_labels$LabelX <- (
+              section_feature_labels$FeatureMidpoint
+            )
+            
+            section_plot <- section_plot +
+              
+              geom_text(
+                data = section_feature_labels,
+                
+                mapping = aes(
+                  x = LabelX,
+                  y = Track,
+                  label = Label
+                ),
+                
+                inherit.aes = FALSE,
+                size = 3.1,
+                fontface = "bold",
+                colour = "black",
+                check_overlap = TRUE
+              )
+          }
+        }
+      }
+      
+      # ----------------------------------------------------------
+      # Labels belonging to the current section only
+      # ----------------------------------------------------------
+      
+      section_label_rows <- (
+        labels$x >= section_start &
+          labels$x <= section_sequence_end
+      )
+      
+      # ----------------------------------------------------------
+      # Final section plot
+      # ----------------------------------------------------------
+      
+      plots[[d]] <- section_plot +
+        
+        scale_x_continuous(
+          breaks = labels$x[
+            section_label_rows
+          ],
+          
+          labels = labels$label[
+            section_label_rows
+          ],
+          
+          minor_breaks = NULL,
+          expand = c(0, 0)
+        ) +
+        
+        labs(
+          x = NULL,
+          y = NULL,
+          fill = NULL
+        ) +
+        
+        coord_cartesian(
+          xlim = c(
+            section_start - 1.5,
+            section_display_end + 2.5
+          ),
+          
+          ylim = c(
+            0.5,
+            plot_y_max
+          ),
+          
+          clip = "off"
+        ) +
+        
+        theme(
+          axis.title.x = element_blank(),
+          axis.title.y = element_blank(),
+          
+          plot.margin = margin(
+            t = 10,
+            r = 15,
+            b = 5,
+            l = 10
+          )
+        )
     }
     
+    
     coveragemap2 <- ggplot(data = pepmap) +
-      geom_rect(aes(xmin = Start, xmax = End, ymin = 0, ymax = 1), fill = input$colorpep) +
+      geom_rect(
+        aes(
+          xmin = Start,
+          xmax = End,
+          ymin = 0,
+          ymax = 1,
+          fill = plot_color
+        )
+      ) +
+      scale_fill_identity() +
       theme_void() +
       theme(panel.background = element_rect(fill = "gray")) +
       scale_x_continuous(expand = c(0, 0), limits = c(1, nchar(sequence))) +
       scale_y_continuous(expand = c(0, 0)) +
-      ggtitle(paste0(digestion[1, 2], "% coverage with ", digestion[1, 1], " peptides")) +
+      ggtitle(
+        paste0(
+          filtered_coverage,
+          "% coverage with ",
+          filtered_peptide_count,
+          " peptides"
+        )
+      ) +
       theme(plot.title = element_text(face = "bold"))
     
     coveragepep <- ggplot(data = pepmap) +
-      geom_rect(aes(xmin = Start, xmax = End, ymin = -pepmap[, 4] - 0.44, ymax = -pepmap[, 4] + 0.44), fill = input$colorpep, color = "black", linewidth = 0.03) +
+      geom_rect(
+        aes(
+          xmin = Start,
+          xmax = End,
+          ymin = -pepmap[, 4] - 0.44,
+          ymax = -pepmap[, 4] + 0.44,
+          fill = plot_color
+        ),
+        color = "black",
+        linewidth = 0.03
+      ) +
+      scale_fill_identity() +
       scale_x_continuous(expand = c(0, 0), breaks = seq(0, nchar(sequence), by = 50), limits = c(1, nchar(sequence))) +
       scale_y_continuous(expand = c(0, 0)) +
       xlab("residue number") +
@@ -2678,6 +3710,951 @@ server <- function(input, output, session) {
       summary = summary
     ))
   })
+  #-----------------------------------------------------
+  # Structural feature for the detailed peptide map
+  #-----------------------------------------------------
+  
+  output$structural_features_button <- renderUI({
+    
+    req(
+      variables(),
+      digestion()
+    )
+    
+    fluidRow(
+      column(
+        width = 12,
+        align = "center",
+        
+        actionButton(
+          inputId = "open_structural_features",
+          label = tagList(
+            icon("layer-group"),
+            "Add structural features"
+          ),
+          class = "btn-primary",
+          style = paste(
+            "font-weight: 600;",
+            "padding: 9px 18px;",
+            "border-radius: 7px;",
+            "margin-top: 12px;",
+            "margin-bottom: 12px;"
+          )
+        )
+      )
+    )
+  })
+  
+  structural_features <- reactiveVal(
+    data.frame(
+      ID = integer(),
+      Type = character(),
+      Label = character(),
+      Start = numeric(),
+      End = numeric(),
+      Colour = character(),
+      stringsAsFactors = FALSE
+    )
+  )
+  
+  observeEvent(input$open_structural_features, {
+    
+    req(variables())
+    
+    sequence <- paste0(
+      as.character(variables()$sequence),
+      collapse = ""
+    )
+    
+    sequence <- gsub("\\s+", "", sequence)
+    sequence_length <- stringr::str_length(sequence)
+    
+    showModal(
+      modalDialog(
+        title = tagList(
+          icon("layer-group"),
+          "Structural features"
+        ),
+        
+        size = "m",
+        easyClose = TRUE,
+        footer = tagList(
+          modalButton("Close"),
+          
+          actionButton(
+            "clear_structural_features",
+            "Clear all",
+            icon = icon("trash"),
+            class = "btn-danger"
+          ),
+          
+          actionButton(
+            "save_structural_feature",
+            "Add feature",
+            icon = icon("plus"),
+            class = "btn-primary"
+          )
+        ),
+        
+        selectInput(
+          inputId = "structural_feature_type",
+          label = "Feature type:",
+          choices = c(
+            "Alpha helix" = "alpha_helix",
+            "Beta sheet" = "beta_sheet",
+            "Binding site" = "binding_site",
+            "Custom feature" = "custom"
+          ),
+          selected = "alpha_helix"
+        ),
+        
+        textInput(
+          inputId = "structural_feature_label",
+          label = "Label:",
+          placeholder = "For example: α1, β2 or Binding"
+        ),
+        
+        fluidRow(
+          column(
+            width = 6,
+            
+            numericInput(
+              inputId = "structural_feature_start",
+              label = "Start residue:",
+              value = 1,
+              min = 1,
+              max = sequence_length,
+              step = 1
+            )
+          ),
+          
+          column(
+            width = 6,
+            
+            numericInput(
+              inputId = "structural_feature_end",
+              label = "End residue:",
+              value = min(10, sequence_length),
+              min = 1,
+              max = sequence_length,
+              step = 1
+            )
+          )
+        ),
+        
+        selectInput(
+          inputId = "structural_feature_colour",
+          label = "Feature color:",
+          choices = c(
+            "Steel blue" = "#4682B4",
+            "Firebrick" = "#B22222",
+            "Dark cyan" = "#008B8B",
+            "Goldenrod" = "#DAA520",
+            "Purple" = "#7B3294",
+            "Grey" = "#808080"
+          ),
+          selected = "#4682B4"
+        ),
+        
+        tags$hr(),
+        
+        h4("Features currently added"),
+        
+        uiOutput("structural_features_modal_table")
+      )
+    )
+  })
+  
+  observeEvent(input$save_structural_feature, {
+    
+    req(
+      variables(),
+      input$structural_feature_type,
+      input$structural_feature_start,
+      input$structural_feature_end,
+      input$structural_feature_colour
+    )
+    
+    sequence <- paste0(
+      as.character(variables()$sequence),
+      collapse = ""
+    )
+    
+    sequence <- gsub("\\s+", "", sequence)
+    
+    sequence_length <- stringr::str_length(
+      sequence
+    )
+    
+    feature_start <- suppressWarnings(
+      as.numeric(input$structural_feature_start)
+    )
+    
+    feature_end <- suppressWarnings(
+      as.numeric(input$structural_feature_end)
+    )
+    
+    # Coordinates must be finite whole numbers
+    if (
+      !is.finite(feature_start) ||
+      !is.finite(feature_end) ||
+      feature_start != floor(feature_start) ||
+      feature_end != floor(feature_end)
+    ) {
+      showNotification(
+        "Start and end residues must be whole numbers.",
+        type = "error",
+        duration = 6
+      )
+      
+      return()
+    }
+    
+    # Coordinates cannot be below residue 1
+    if (
+      feature_start < 1 ||
+      feature_end < 1
+    ) {
+      showNotification(
+        "Structural features cannot begin below residue 1.",
+        type = "error",
+        duration = 6
+      )
+      
+      return()
+    }
+    
+    # End cannot precede start
+    if (feature_end < feature_start) {
+      showNotification(
+        "The end residue must be equal to or greater than the start residue.",
+        type = "error",
+        duration = 6
+      )
+      
+      return()
+    }
+    
+    # Explicit FASTA sequence-length check
+    if (
+      feature_start > sequence_length ||
+      feature_end > sequence_length
+    ) {
+      showNotification(
+        paste0(
+          "The uploaded FASTA contains ",
+          sequence_length,
+          " residues. Structural features must remain between residues 1 and ",
+          sequence_length,
+          "."
+        ),
+        type = "error",
+        duration = 8
+      )
+      
+      return()
+    }
+    
+    current_features <- structural_features()
+    
+    next_id <- if (nrow(current_features) == 0) {
+      1L
+    } else {
+      max(current_features$ID) + 1L
+    }
+    
+    feature_label <- trimws(
+      input$structural_feature_label
+    )
+    
+    if (!nzchar(feature_label)) {
+      feature_label <- switch(
+        input$structural_feature_type,
+        alpha_helix = "α-helix",
+        beta_sheet = "β-sheet",
+        binding_site = "Binding",
+        custom = "Feature"
+      )
+    }
+    
+    new_feature <- data.frame(
+      ID = next_id,
+      Type = input$structural_feature_type,
+      Label = feature_label,
+      Start = feature_start,
+      End = feature_end,
+      Colour = input$structural_feature_colour,
+      stringsAsFactors = FALSE
+    )
+    
+    structural_features(
+      rbind(
+        current_features,
+        new_feature
+      )
+    )
+    
+    showNotification(
+      paste0(
+        feature_label,
+        " added at residues ",
+        feature_start,
+        "–",
+        feature_end,
+        "."
+      ),
+      type = "message",
+      duration = 4
+    )
+  })
+  
+  observeEvent(
+    variables(),
+    {
+      req(variables())
+      
+      sequence <- paste0(
+        as.character(variables()$sequence),
+        collapse = ""
+      )
+      
+      sequence <- gsub("\\s+", "", sequence)
+      
+      sequence_length <- stringr::str_length(
+        sequence
+      )
+      
+      current_features <- structural_features()
+      
+      if (nrow(current_features) == 0) {
+        return()
+      }
+      
+      valid_features <- (
+        current_features$Start >= 1 &
+          current_features$End >= current_features$Start &
+          current_features$Start <= sequence_length &
+          current_features$End <= sequence_length
+      )
+      
+      removed_features <- sum(
+        !valid_features
+      )
+      
+      if (removed_features > 0) {
+        structural_features(
+          current_features[
+            valid_features,
+            ,
+            drop = FALSE
+          ]
+        )
+        
+        showNotification(
+          paste0(
+            removed_features,
+            ifelse(
+              removed_features == 1,
+              " structural feature was removed because it falls outside the new FASTA sequence.",
+              " structural features were removed because they fall outside the new FASTA sequence."
+            )
+          ),
+          type = "warning",
+          duration = 8
+        )
+      }
+    },
+    ignoreInit = TRUE
+  )
+  
+  output$structural_features_modal_table <- renderUI({
+    
+    features <- structural_features()
+    
+    if (nrow(features) == 0) {
+      return(
+        tags$div(
+          style = paste(
+            "padding: 12px;",
+            "text-align: center;",
+            "color: #666;",
+            "background-color: #f7f7f7;",
+            "border: 1px solid #dddddd;",
+            "border-radius: 5px;"
+          ),
+          "No structural features have been added."
+        )
+      )
+    }
+    
+    feature_names <- c(
+      alpha_helix = "Alpha helix",
+      beta_sheet = "Beta sheet",
+      binding_site = "Binding site",
+      custom = "Custom feature"
+    )
+    
+    display_features <- features
+    
+    colour_names <- c(
+      "#4682B4" = "Steel blue",
+      "#B22222" = "Firebrick",
+      "#008B8B" = "Dark cyan",
+      "#DAA520" = "Goldenrod",
+      "#7B3294" = "Purple",
+      "#808080" = "Grey"
+    )
+    
+    display_features$ColourName <- unname(
+      colour_names[toupper(display_features$Colour)]
+    )
+    
+    # Fallback for any colour added later that is not in the lookup
+    display_features$ColourName[
+      is.na(display_features$ColourName)
+    ] <- display_features$Colour[
+      is.na(display_features$ColourName)
+    ]
+    
+    display_features$Type <- unname(
+      feature_names[display_features$Type]
+    )
+    
+    display_features$Region <- paste0(
+      display_features$Start,
+      "–",
+      display_features$End
+    )
+    
+    feature_rows <- lapply(
+      seq_len(nrow(display_features)),
+      function(i) {
+        
+        tags$tr(
+          tags$td(
+            display_features$ID[i]
+          ),
+          
+          tags$td(
+            display_features$Type[i]
+          ),
+          
+          tags$td(
+            display_features$Label[i]
+          ),
+          
+          tags$td(
+            display_features$Region[i]
+          ),
+          
+          tags$td(
+            tags$div(
+              style = paste(
+                "display: flex;",
+                "align-items: center;",
+                "gap: 8px;"
+              ),
+              
+              tags$span(
+                style = paste0(
+                  "display: inline-block;",
+                  "width: 28px;",
+                  "height: 18px;",
+                  "background-color: ",
+                  display_features$Colour[i],
+                  ";",
+                  "border: 1px solid #333333;",
+                  "border-radius: 3px;"
+                )
+              ),
+              
+              tags$span(
+                style = "font-weight: 600;",
+                display_features$ColourName[i]
+              )
+            )
+          ),
+          
+          # Remove this feature
+          tags$td(
+            style = paste(
+              "text-align: center;",
+              "vertical-align: middle;"
+            ),
+            
+            actionButton(
+              inputId = paste0(
+                "remove_structural_feature_",
+                display_features$ID[i]
+              ),
+              label = NULL,
+              icon = icon("trash"),
+              class = "btn-danger btn-xs",
+              title = paste0(
+                "Remove ",
+                display_features$Label[i]
+              ),
+              
+              onclick = sprintf(
+                paste0(
+                  "Shiny.setInputValue(",
+                  "'remove_structural_feature', ",
+                  "%s, ",
+                  "{priority: 'event'}",
+                  ");"
+                ),
+                display_features$ID[i]
+              )
+            )
+          )
+        )
+      }
+    )
+    
+    tags$table(
+      class = "table table-striped table-bordered table-condensed",
+      style = "width: 100%; margin-bottom: 0;",
+      
+      tags$thead(
+        tags$tr(
+          tags$th("ID"),
+          tags$th("Type"),
+          tags$th("Label"),
+          tags$th("Region"),
+          tags$th("Color"),
+          
+          tags$th(
+            "Remove",
+            style = "text-align: center;"
+          )
+        )
+      ),
+      
+      tags$tbody(
+        feature_rows
+      )
+    )
+  })
+  
+  observeEvent(input$clear_structural_features, {
+    
+    structural_features(
+      data.frame(
+        ID = integer(),
+        Type = character(),
+        Label = character(),
+        Start = numeric(),
+        End = numeric(),
+        Colour = character(),
+        stringsAsFactors = FALSE
+      )
+    )
+    
+    showNotification(
+      "All structural features were removed.",
+      type = "message",
+      duration = 4
+    )
+  })
+  observeEvent(
+    input$remove_structural_feature,
+    {
+      feature_id <- suppressWarnings(
+        as.integer(
+          input$remove_structural_feature
+        )
+      )
+      
+      req(!is.na(feature_id))
+      
+      current_features <- structural_features()
+      
+      feature_to_remove <- current_features[
+        current_features$ID == feature_id,
+        ,
+        drop = FALSE
+      ]
+      
+      if (nrow(feature_to_remove) == 0) {
+        return()
+      }
+      
+      structural_features(
+        current_features[
+          current_features$ID != feature_id,
+          ,
+          drop = FALSE
+        ]
+      )
+      
+      showNotification(
+        paste0(
+          feature_to_remove$Label[1],
+          " was removed."
+        ),
+        type = "message",
+        duration = 4
+      )
+    },
+    ignoreInit = TRUE
+  )
+  output$structural_features_status <- renderUI({
+    
+    features <- structural_features()
+    
+    if (nrow(features) == 0) {
+      return(NULL)
+    }
+    
+    tags$div(
+      style = paste(
+        "text-align: center;",
+        "color: #555;",
+        "font-size: 13px;",
+        "margin-bottom: 10px;"
+      ),
+      
+      icon("layer-group"),
+      
+      paste0(
+        " ",
+        nrow(features),
+        ifelse(
+          nrow(features) == 1,
+          " structural feature added",
+          " structural features added"
+        )
+      )
+    )
+  })
+  # ------------------------------------------------------------
+  # Peptide cleavage warnings
+  # ------------------------------------------------------------
+  peptide_warning_info <- reactive({
+    req(variables())
+    
+    HDXdatastates <- variables()$HDXdatastates
+    
+    sequence <- paste0(as.character(variables()$sequence), collapse = "")
+    sequence <- gsub("\\s+", "", sequence)
+    sequence <- toupper(sequence)
+    sequence_length <- nchar(sequence)
+    
+    pepdf <- HDXdatastates[[1]]
+    
+    pepdf$pepnumber <- suppressWarnings(as.numeric(pepdf$pepnumber))
+    pepdf$Start <- suppressWarnings(as.numeric(pepdf$Start))
+    pepdf$End <- suppressWarnings(as.numeric(pepdf$End))
+    pepdf$Sequence <- as.character(pepdf$Sequence)
+    
+    flagged <- list()
+    
+    star_char <- intToUtf8(42)
+    
+    get_first_residue <- function(x) {
+      if (!is.na(x) && nchar(x) >= 1) {
+        substr(x, 1, 1)
+      } else {
+        NA_character_
+      }
+    }
+    
+    get_second_residue <- function(x) {
+      if (!is.na(x) && nchar(x) >= 2) {
+        substr(x, 2, 2)
+      } else {
+        NA_character_
+      }
+    }
+    
+    get_last_residue <- function(x) {
+      if (!is.na(x) && nchar(x) >= 1) {
+        substr(x, nchar(x), nchar(x))
+      } else {
+        NA_character_
+      }
+    }
+    
+    get_second_last_residue <- function(x) {
+      if (!is.na(x) && nchar(x) >= 2) {
+        substr(x, nchar(x) - 1, nchar(x) - 1)
+      } else {
+        NA_character_
+      }
+    }
+    
+    for (i in seq_len(nrow(pepdf))) {
+      pep_num <- pepdf$pepnumber[i]
+      reported_start <- pepdf$Start[i]
+      reported_end <- pepdf$End[i]
+      
+      pep_seq_raw <- as.character(pepdf$Sequence[i])
+      
+      pep_seq <- gsub(star_char, "", pep_seq_raw, fixed = TRUE)
+      pep_seq <- gsub("\\s+", "", pep_seq)
+      pep_seq <- toupper(pep_seq)
+      
+      if (is.na(pep_seq) || !nzchar(pep_seq)) next
+      
+      match_positions <- gregexpr(pep_seq, sequence, fixed = TRUE)[[1]]
+      
+      if (length(match_positions) == 1 && match_positions[1] == -1) {
+        flagged[[length(flagged) + 1]] <- data.frame(
+          pepnumber = pep_num,
+          Start = reported_start,
+          End = reported_end,
+          Sequence = pep_seq_raw,
+          MatchStart = NA_integer_,
+          P2 = "",
+          P1 = "",
+          P1prime = get_first_residue(pep_seq),
+          P2prime = get_second_residue(pep_seq),
+          Cterminal_P2 = get_second_last_residue(pep_seq),
+          Cterminal_P1 = get_last_residue(pep_seq),
+          Reason = "Peptide sequence not found in FASTA",
+          stringsAsFactors = FALSE
+        )
+        next
+      }
+      
+      match_positions <- as.integer(match_positions)
+      
+      chosen_start <- NA_integer_
+      
+      if (!is.na(reported_start) && reported_start %in% match_positions) {
+        chosen_start <- reported_start
+      } else if (length(match_positions) == 1) {
+        chosen_start <- match_positions[1]
+      } else {
+        flagged[[length(flagged) + 1]] <- data.frame(
+          pepnumber = pep_num,
+          Start = reported_start,
+          End = reported_end,
+          Sequence = pep_seq_raw,
+          MatchStart = NA_integer_,
+          P2 = "",
+          P1 = "",
+          P1prime = get_first_residue(pep_seq),
+          P2prime = get_second_residue(pep_seq),
+          Cterminal_P2 = get_second_last_residue(pep_seq),
+          Cterminal_P1 = get_last_residue(pep_seq),
+          Reason = paste0(
+            "Peptide sequence found multiple times in FASTA (starts: ",
+            paste(match_positions, collapse = ", "),
+            ") and none matches reported Start"
+          ),
+          stringsAsFactors = FALSE
+        )
+        next
+      }
+      
+      chosen_end <- chosen_start + nchar(pep_seq) - 1
+      
+      contains_n_terminus <- !is.na(chosen_start) && chosen_start == 1
+      contains_c_terminus <- !is.na(chosen_end) && chosen_end == sequence_length
+      
+      p1 <- if (!contains_n_terminus && chosen_start > 1) {
+        substr(sequence, chosen_start - 1, chosen_start - 1)
+      } else {
+        NA_character_
+      }
+      
+      p2 <- if (!contains_n_terminus && chosen_start > 2) {
+        substr(sequence, chosen_start - 2, chosen_start - 2)
+      } else {
+        NA_character_
+      }
+      
+      p1prime <- get_first_residue(pep_seq)
+      p2prime <- get_second_residue(pep_seq)
+      
+      cterminal_p1 <- get_last_residue(pep_seq)
+      cterminal_p2 <- get_second_last_residue(pep_seq)
+      
+      p1 <- if (!is.na(p1)) toupper(p1) else NA_character_
+      p2 <- if (!is.na(p2)) toupper(p2) else NA_character_
+      p1prime <- if (!is.na(p1prime)) toupper(p1prime) else NA_character_
+      p2prime <- if (!is.na(p2prime)) toupper(p2prime) else NA_character_
+      cterminal_p1 <- if (!is.na(cterminal_p1)) toupper(cterminal_p1) else NA_character_
+      cterminal_p2 <- if (!is.na(cterminal_p2)) toupper(cterminal_p2) else NA_character_
+      
+      reasons <- c()
+      
+      if (!contains_n_terminus) {
+        if (!is.na(p1) && p1 %in% c("H", "K", "R", "P")) {
+          reasons <- c(reasons, paste0("N-side P1 = ", p1))
+        }
+        
+        if (!is.na(p2) && p2 == "P") {
+          reasons <- c(reasons, "N-side P2 = P")
+        }
+      }
+      
+      if (!contains_c_terminus) {
+        if (!is.na(cterminal_p1) && cterminal_p1 %in% c("H", "K", "R", "P")) {
+          reasons <- c(reasons, paste0("C-side P1 = ", cterminal_p1))
+        }
+        
+        if (!is.na(cterminal_p2) && cterminal_p2 == "P") {
+          reasons <- c(reasons, "C-side P2 = P")
+        }
+      }
+      
+      if (length(reasons) > 0) {
+        flagged[[length(flagged) + 1]] <- data.frame(
+          pepnumber = pep_num,
+          Start = reported_start,
+          End = reported_end,
+          Sequence = pep_seq_raw,
+          MatchStart = chosen_start,
+          P2 = ifelse(is.na(p2), "", p2),
+          P1 = ifelse(is.na(p1), "", p1),
+          P1prime = ifelse(is.na(p1prime), "", p1prime),
+          P2prime = ifelse(is.na(p2prime), "", p2prime),
+          Cterminal_P2 = ifelse(is.na(cterminal_p2), "", cterminal_p2),
+          Cterminal_P1 = ifelse(is.na(cterminal_p1), "", cterminal_p1),
+          Reason = paste(reasons, collapse = "; "),
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+    
+    if (length(flagged) == 0) return(NULL)
+    
+    do.call(rbind, flagged)
+  })
+  
+  output$peptide_warning_banner <- renderUI({
+    flagged <- peptide_warning_info()
+    
+    if (is.null(flagged) || nrow(flagged) == 0) {
+      return(NULL)
+    }
+    
+    make_warning_side <- function(reason) {
+      sides <- c()
+      
+      if (grepl("N-side", reason, fixed = TRUE)) {
+        sides <- c(sides, "N-terminal cleavage side")
+      }
+      
+      if (grepl("C-side", reason, fixed = TRUE)) {
+        sides <- c(sides, "C-terminal cleavage side")
+      }
+      
+      if (length(sides) == 0) {
+        sides <- c("FASTA matching issue")
+      }
+      
+      paste(sides, collapse = "; ")
+    }
+    
+    clean_reason <- function(reason) {
+      reason <- gsub("N-side ", "", reason, fixed = TRUE)
+      reason <- gsub("C-side ", "", reason, fixed = TRUE)
+      reason
+    }
+    
+    table_rows <- lapply(seq_len(nrow(flagged)), function(i) {
+      match_text <- if (!is.na(flagged$MatchStart[i])) {
+        flagged$MatchStart[i]
+      } else {
+        "Not assigned"
+      }
+      
+      tags$tr(
+        tags$td(flagged$pepnumber[i]),
+        tags$td(paste0(flagged$Start[i], "-", flagged$End[i])),
+        tags$td(
+          style = "font-family:monospace; word-break:break-all;",
+          flagged$Sequence[i]
+        ),
+        tags$td(match_text),
+        tags$td(make_warning_side(flagged$Reason[i])),
+        tags$td(clean_reason(flagged$Reason[i]))
+      )
+    })
+    
+    div(
+      style = paste(
+        "background:#fff3cd;",
+        "color:#856404;",
+        "border:1px solid #ffeeba;",
+        "border-radius:8px;",
+        "padding:14px 16px;",
+        "margin-top:15px;",
+        "margin-bottom:15px;"
+      ),
+      
+      h4(
+        style = "margin-top:0; margin-bottom:8px;",
+        icon("exclamation-triangle"),
+        "Warning"
+      ),
+      
+      tags$p(
+        style = "margin-bottom:10px;",
+        "These peptides are unlikely to be seen under HDX-MS conditions if using pepsin as a protease as published in: Hamuro, Y., et al. (2008), Specificity of immobilized porcine pepsin in H/D exchange compatible conditions. Rapid Commun. Mass Spectrom., 22: 1041-1046.
+         "
+      ),
+      
+      tags$p(
+        style = "margin-bottom:10px;",
+        "As convention, P1 is the residue immediately before the matched peptide and P2 is the second residue before the matched peptide.
+        Warnings below are based on exact peptide-sequence matching to the FASTA file."
+      ),
+      
+      tags$a(
+        href = "https://doi.org/10.1002/rcm.3467",
+        target = "_blank",
+        "View manuscript"
+      ),
+      
+      tags$div(
+        style = "margin-top:14px; margin-bottom:8px;",
+        tags$b(paste0(nrow(flagged), " peptide(s) flagged"))
+      ),
+      
+      tags$div(
+        style = "overflow-x:auto;",
+        tags$table(
+          style = paste(
+            "width:100%;",
+            "border-collapse:collapse;",
+            "background:white;",
+            "color:#333;",
+            "font-size:13px;"
+          ),
+          
+          tags$thead(
+            tags$tr(
+              tags$th(style = "border:1px solid #e0e0e0; padding:7px; background:#f6e9b8;", "Peptide"),
+              tags$th(style = "border:1px solid #e0e0e0; padding:7px; background:#f6e9b8;", "Residues"),
+              tags$th(style = "border:1px solid #e0e0e0; padding:7px; background:#f6e9b8;", "Sequence"),
+              tags$th(style = "border:1px solid #e0e0e0; padding:7px; background:#f6e9b8;", "FASTA start"),
+              tags$th(style = "border:1px solid #e0e0e0; padding:7px; background:#f6e9b8;", "Warning location"),
+              tags$th(style = "border:1px solid #e0e0e0; padding:7px; background:#f6e9b8;", "Rule triggered")
+            )
+          ),
+          
+          tags$tbody(
+            lapply(table_rows, function(row) {
+              row$children <- lapply(row$children, function(cell) {
+                cell$attribs$style <- paste(
+                  cell$attribs$style %||% "",
+                  "border:1px solid #e0e0e0;",
+                  "padding:7px;",
+                  "vertical-align:top;"
+                )
+                cell
+              })
+              row
+            })
+          )
+        )
+      )
+    )
+  })
   
   output$summaryplot <- renderPlot({
     peptidemap()$summary
@@ -2692,20 +4669,68 @@ server <- function(input, output, session) {
     }
   )
   
-  output$peptideplot <- renderPlot({
-    req(peptidemap())
-    shinyjs::show("pep")
-    print(peptidemap()$peptidemap)
-  })
+  output$peptideplot <- renderPlot(
+    {
+      map_object <-peptidemap()
+      req(map_object)
+      shinyjs::show("pep")
+      
+      print(
+        map_object$peptidemap
+      )
+    },
+    
+    height = function() {
+      
+      req(variables())
+      
+      sequence <- paste0(
+        as.character(variables()$sequence),
+        collapse = ""
+      )
+      
+      sequence <- gsub(
+        "\\s+",
+        "",
+        sequence
+      )
+      
+      number_of_sections <- ceiling(
+        stringr::str_length(sequence) / 100
+      )
+      
+      # Give every 100-residue section enough vertical space
+      max(
+        700,
+        number_of_sections * 160
+      )
+    },
+    
+    res = 96
+  )
   
   output$peptidetype <- renderUI({
-    req(peptidemap())
+    req(
+      variables(),
+      digestion()
+    )
     selectInput("peptidetypes", label = NULL, choices = c(".pdf", ".svg", ".eps"), selected = ".pdf")
   })
   
   output$peptidedownload <- renderUI({
-    req(peptidemap())
-    downloadButton("peptidebutton", "Download")
+    req(
+      variables(),
+      digestion()
+    )
+    downloadButton("peptidebutton", "Download peptide map")
+  })
+  
+  output$summarypepbuttonh <- renderUI({
+    req(
+      variables(),
+      digestion()
+    )
+    downloadButton("summarypepbutton", "Download summary plot")
   })
   
   output$peptidebutton <- downloadHandler(
@@ -2713,12 +4738,42 @@ server <- function(input, output, session) {
       paste0("Peptide map", input$peptidetypes)
     },
     content = function(file) {
-      ggsave(file, peptidemap()$summary)
+      
+      sequence <- paste0(
+        as.character(variables()$sequence),
+        collapse = ""
+      )
+      
+      sequence <- gsub(
+        "\\s+",
+        "",
+        sequence
+      )
+      
+      number_of_sections <- ceiling(
+        stringr::str_length(sequence) / 100
+      )
+      
+      export_height <- max(
+        7,
+        number_of_sections * 1.6
+      )
+      
+      ggsave(
+        filename = file,
+        plot = peptidemap()$peptidemap,
+        height = export_height,
+        width = 14,
+        limitsize = FALSE
+      )
     }
   )
   
   output$peptidemaptext <- renderUI({
-    req(peptidemap())
+    req(
+      variables(),
+      digestion()
+    )
     tags$iframe(
       id = "peptidemap_iframe",
       src = "./peptidemaptext.html",
@@ -2736,9 +4791,6 @@ server <- function(input, output, session) {
     )
   })
   
-  # ------------------------------------------------------------
-  # 3.16 Uptake plot section
-  # ------------------------------------------------------------
   observe({
     req(variables())
     HDXdatastates <- variables()$HDXdatastates
@@ -2760,14 +4812,122 @@ server <- function(input, output, session) {
     )
   })
   
+  open_uptake_peptide <- function(peptide_number) {
+    req(variables())
+    
+    peptide_number <- suppressWarnings(
+      as.numeric(peptide_number)
+    )
+    
+    if (length(peptide_number) == 0 || is.na(peptide_number)) {
+      return()
+    }
+    
+    selected_peptide(peptide_number)
+    HDXdatastates <- variables()$HDXdatastates
+    peptide_data <- HDXdatastates[[1]]
+    
+    pepfield <- if (
+      "pepnum" %in% colnames(peptide_data)
+    ) {
+      "pepnum"
+    } else {
+      "pepnumber"
+    }
+    
+    peptide_ids <- suppressWarnings(
+      as.numeric(peptide_data[[pepfield]])
+    )
+    
+    peptide_row <- peptide_data[
+      peptide_ids == peptide_number,
+      ,
+      drop = FALSE
+    ]
+    
+    if (nrow(peptide_row) == 0) {
+      showNotification(
+        paste0(
+          "Peptide ",
+          peptide_number,
+          " could not be found."
+        ),
+        type = "warning",
+        duration = 5
+      )
+      
+      return()
+    }
+    
+    peptide_choice <- paste0(
+      peptide_number,
+      ": (",
+      peptide_row$Start[1],
+      "-",
+      peptide_row$End[1],
+      ") ",
+      peptide_row$Sequence[1]
+    )
+    
+    updateSelectInput(
+      session,
+      "selpeptide",
+      selected = peptide_choice
+    )
+    
+    updateTabItems(
+      session,
+      "tabs",
+      selected = "uptake_plotsub"
+    )
+  }
+  
+  # Move through the available peptide list without assuming consecutive IDs
+  move_uptake_peptide <- function(direction = 1L) {
+    req(variables())
+    
+    peptide_data <- variables()$HDXdatastates[[1]]
+    pepfield <- if ("pepnum" %in% colnames(peptide_data)) "pepnum" else "pepnumber"
+    peptide_ids <- suppressWarnings(as.numeric(peptide_data[[pepfield]]))
+    peptide_ids <- unique(peptide_ids[is.finite(peptide_ids)])
+    
+    if (length(peptide_ids) == 0) return()
+    
+    current <- selected_peptide()
+    if (is.null(current) || length(current) == 0 || is.na(current)) current <- peptide_ids[1]
+    
+    current_index <- match(as.numeric(current), peptide_ids)
+    if (is.na(current_index)) current_index <- 1L
+    
+    next_index <- max(1L, min(length(peptide_ids), current_index + as.integer(direction)))
+    open_uptake_peptide(peptide_ids[next_index])
+  }
+  
+  observeEvent(input$previous_peptide, {
+    move_uptake_peptide(-1L)
+  }, ignoreInit = TRUE)
+  
+  observeEvent(input$next_peptide, {
+    move_uptake_peptide(1L)
+  }, ignoreInit = TRUE)
+  
+  # Keep Previous/Next synchronized when the sidebar selector changes
+  observeEvent(input$selpeptide, {
+    req(input$selpeptide)
+    peptide_number <- suppressWarnings(
+      as.numeric(stringr::str_split(input$selpeptide, ":")[[1]][1])
+    )
+    if (!is.na(peptide_number)) selected_peptide(peptide_number)
+  }, ignoreInit = FALSE)
+  
+  # ------------------------------------------------------------
+  # Uptake plots
+  # ------------------------------------------------------------
   output$uptaketype <- renderUI({
     req(variables())
     selectInput("uptaketypes", label = NULL, choices = c(".pdf", ".svg", ".eps"), selected = ".pdf")
   })
   
-  # ------------------------------------------------------------
-  # 3.16.1 Build single-peptide uptake plot
-  # ------------------------------------------------------------
   singleplot <- reactive({
     req(variables())
     shinyjs::show("plotssettings")
@@ -2841,11 +5001,50 @@ server <- function(input, output, session) {
         plot.title = element_text(hjust = 0.5, size = input$fontsize + 8)
       )
     
-    if (is.na(input$yminvalue) | is.na(input$ymaxvalue)) {
-      return(plot)
-    } else {
-      return(plot + ylim(input$yminvalue, input$ymaxvalue))
+    y_min <- suppressWarnings(as.numeric(input$yminvalue))
+    y_max <- suppressWarnings(as.numeric(input$ymaxvalue))
+    
+    y_min_valid <- (
+      length(y_min) == 1 &&
+        is.finite(y_min)
+    )
+    
+    y_max_valid <- (
+      length(y_max) == 1 &&
+        is.finite(y_max)
+    )
+    
+    if (y_min_valid && y_max_valid) {
+      
+      validate(
+        need(
+          y_min < y_max,
+          "Y min must be smaller than Y max."
+        )
+      )
+      
+      plot <- plot +
+        coord_cartesian(
+          ylim = c(y_min, y_max)
+        )
+      
+    } else if (y_min_valid) {
+      
+      plot <- plot +
+        coord_cartesian(
+          ylim = c(y_min, NA)
+        )
+      
+    } else if (y_max_valid) {
+      
+      plot <- plot +
+        coord_cartesian(
+          ylim = c(NA, y_max)
+        )
     }
+    
+    return(plot)
+    
   })
   
   output$uptakeplot <- renderPlot({
@@ -2976,9 +5175,6 @@ server <- function(input, output, session) {
     }
   )
   
-  # ------------------------------------------------------------
-  # 3.16.2 Create all uptake plots for export
-  # ------------------------------------------------------------
   allplots <- reactive({
     req(variables())
     
@@ -3081,13 +5277,10 @@ server <- function(input, output, session) {
     tags$iframe(src = "./uptaketext.html", width = "100%", height = "310px", frameborder = 0, scrolling = "auto", align = "center")
   })
   
-  # ------------------------------------------------------------
-  # 3.17 3D structure section
-  # ------------------------------------------------------------
   
-  # ----------------------------
-  # 3.17.1 PDB input and structure source selection
-  # ----------------------------
+  # ------------------------------------------------------------
+  # 3D structure input and chain selection
+  # ------------------------------------------------------------
   output$pdbselector <- renderUI({
     req(variables())
     radioButtons("pdbfiletype", "Please select how to import your PDB file:",
@@ -3121,6 +5314,35 @@ server <- function(input, output, session) {
     actionButton("showplot", "Calculate")
   })
   
+  extract_pdb_chains <- function(pdb_path) {
+    if (is.null(pdb_path) || !file.exists(pdb_path)) {
+      return(character())
+    }
+    
+    pdb_lines <- tryCatch(
+      readLines(pdb_path, warn = FALSE),
+      error = function(e) character()
+    )
+    
+    if (length(pdb_lines) == 0) {
+      return(character())
+    }
+    
+    atom_lines <- pdb_lines[
+      grepl("^(ATOM  |HETATM)", pdb_lines)
+    ]
+    
+    if (length(atom_lines) == 0) {
+      return(character())
+    }
+    
+    chain_ids <- trimws(substr(atom_lines, 22, 22))
+    
+    chain_ids[chain_ids == ""] <- "[blank]"
+    
+    sort(unique(chain_ids))
+  }
+  
   pdbstructure <- eventReactive(input$showplot, {
     if (input$pdbfiletype == "Using PDB file") {
       req(input$pdbfile)
@@ -3135,9 +5357,130 @@ server <- function(input, output, session) {
     return(pdbstructure)
   })
   
-  # ----------------------------
-  # 3.17.2 Significant residue mapping for structure coloring
-  # ----------------------------
+  pdb_file_for_chains <- reactive({
+    req(input$pdbfiletype)
+    
+    if (input$pdbfiletype == "Using PDB file") {
+      req(input$pdbfile)
+      return(input$pdbfile$datapath)
+    }
+    
+    if (input$pdbfiletype == "Using PDB number") {
+      req(input$pdbinputtext)
+      
+      pdb_code <- toupper(trimws(input$pdbinputtext))
+      
+      validate(
+        need(
+          grepl("^[A-Z0-9]{4}$", pdb_code),
+          "Please enter a valid four-character PDB code."
+        )
+      )
+      
+      temp_pdb <- tempfile(
+        pattern = paste0(pdb_code, "_"),
+        fileext = ".pdb"
+      )
+      
+      pdb_url <- paste0(
+        "https://files.rcsb.org/download/",
+        pdb_code,
+        ".pdb"
+      )
+      
+      download_ok <- tryCatch({
+        utils::download.file(
+          url = pdb_url,
+          destfile = temp_pdb,
+          mode = "wb",
+          quiet = TRUE
+        )
+        
+        file.exists(temp_pdb) && file.info(temp_pdb)$size > 0
+      }, error = function(e) {
+        FALSE
+      })
+      
+      validate(
+        need(
+          download_ok,
+          paste0(
+            "The PDB file for ",
+            pdb_code,
+            " could not be downloaded for chain detection."
+          )
+        )
+      )
+      
+      return(temp_pdb)
+    }
+    
+    NULL
+  })
+  
+  available_pdb_chains <- reactive({
+    pdb_path <- pdb_file_for_chains()
+    
+    chains <- extract_pdb_chains(pdb_path)
+    
+    validate(
+      need(
+        length(chains) > 0,
+        "No chain identifiers were found in the selected PDB structure."
+      )
+    )
+    
+    chains
+  })
+  
+  output$chainselector <- renderUI({
+    req(pdbstructure())
+    
+    chains <- available_pdb_chains()
+    
+    checkboxGroupInput(
+      inputId = "selected_pdb_chains",
+      label = "Select chain(s) to display:",
+      choices = chains,
+      selected = chains,
+      inline = TRUE
+    )
+  })
+  
+  selected_chain_expression <- reactive({
+    req(available_pdb_chains())
+    
+    selected_chains <- input$selected_pdb_chains
+    
+    validate(
+      need(
+        !is.null(selected_chains) && length(selected_chains) > 0,
+        "Please select at least one PDB chain."
+      )
+    )
+    
+    chain_terms <- vapply(
+      selected_chains,
+      function(chain_id) {
+        if (identical(chain_id, "[blank]")) {
+          "^"
+        } else {
+          paste0(":", chain_id)
+        }
+      },
+      character(1)
+    )
+    
+    paste0(
+      "(",
+      paste(chain_terms, collapse = " or "),
+      ")"
+    )
+  })
+  
+  # ------------------------------------------------------------
+  # Significant residue mapping
+  # ------------------------------------------------------------
   significantresidues <- reactive({
     req(variables())
     
@@ -3193,11 +5536,17 @@ server <- function(input, output, session) {
     }
   })
   
-  # ----------------------------
-  # 3.17.3 NGL viewer rendering and controls
-  # ----------------------------
+  
+  # ------------------------------------------------------------
+  # 3D structure rendering
+  # ------------------------------------------------------------
   output$structure <- renderNGLVieweR({
     req(pdbstructure())
+    req(input$structuretype)
+    req(input$selected_pdb_chains)
+    req(significantresidues())
+    
+    chain_selection <- selected_chain_expression()
     
     if (input$colorflex == "firebrick2") {
       flex <- "#EE2C2C"
@@ -3219,29 +5568,199 @@ server <- function(input, output, session) {
       prot <- "#0000FF"
     }
     
-    a <- if (significantresidues()$a == "") "none" else significantresidues()$a
-    b <- if (significantresidues()$b == "") "none" else significantresidues()$b
-    c <- if (significantresidues()$c == "") "none" else significantresidues()$c
-    
-    if (input$clustercoloring == FALSE) {
-      NGLVieweR(pdbstructure(), width = "50%") %>%
-        stageParameters(backgroundColor = "white", zoomSpeed = 1) %>%
-        addRepresentation(input$structuretype, param = list(sele = significantresidues()$all, color = "gray")) %>%
-        addRepresentation(input$structuretype, param = list(sele = a, color = "yellow")) %>%
-        addRepresentation(input$structuretype, param = list(sele = b, color = flex)) %>%
-        addRepresentation(input$structuretype, param = list(sele = c, color = prot)) %>%
-        setQuality("high") %>%
-        setSpin(input$spinstructure)
-    } else {
-      NGLVieweR(pdbstructure(), width = "50%") %>%
-        stageParameters(backgroundColor = "white", zoomSpeed = 1) %>%
-        addRepresentation(input$structuretype, param = list(sele = significantresidues()$all, color = "gray")) %>%
-        addRepresentation(input$structuretype, param = list(sele = a, color = "gray")) %>%
-        addRepresentation(input$structuretype, param = list(sele = b, color = input$colorint)) %>%
-        addRepresentation(input$structuretype, param = list(sele = c, color = input$colorstr)) %>%
-        setQuality("high") %>%
-        setSpin(input$spinstructure)
+    has_residue_selection <- function(x) {
+      !is.null(x) &&
+        length(x) > 0 &&
+        !is.na(x[1]) &&
+        nzchar(trimws(x[1])) &&
+        trimws(x[1]) != "none"
     }
+    
+    restrict_to_selected_chains <- function(residues) {
+      if (!has_residue_selection(residues)) {
+        return(NULL)
+      }
+      
+      paste0(
+        chain_selection,
+        " and (",
+        residues,
+        ")"
+      )
+    }
+    
+    residue_a <- significantresidues()$a
+    residue_b <- significantresidues()$b
+    residue_c <- significantresidues()$c
+    
+    has_a <- has_residue_selection(residue_a)
+    has_b <- has_residue_selection(residue_b)
+    has_c <- has_residue_selection(residue_c)
+    
+    selection_a <- restrict_to_selected_chains(residue_a)
+    selection_b <- restrict_to_selected_chains(residue_b)
+    selection_c <- restrict_to_selected_chains(residue_c)
+    
+    viewer <- NGLVieweR(
+      pdbstructure(),
+      width = "100%"
+    ) %>%
+      stageParameters(
+        backgroundColor = "white",
+        zoomSpeed = 1
+      )
+    
+    if (identical(input$structuretype, "surface")) {
+      
+      viewer <- viewer %>%
+        addRepresentation(
+          "surface",
+          param = list(
+            name = "grey_base_structure",
+            sele = chain_selection,
+            color = "gray",
+            opacity = 0.55,
+            surfaceType = "av",
+            probeRadius = 1.4
+          )
+        )
+      
+    } else {
+      
+      viewer <- viewer %>%
+        addRepresentation(
+          input$structuretype,
+          param = list(
+            name = "grey_base_structure",
+            sele = chain_selection,
+            color = "gray"
+          )
+        )
+    }
+    
+    add_significant_overlay <- function(
+    viewer,
+    representation_name,
+    selection,
+    colour
+    ) {
+      if (
+        is.null(selection) ||
+        length(selection) == 0 ||
+        is.na(selection) ||
+        !nzchar(trimws(selection)) ||
+        identical(trimws(selection), "none")
+      ) {
+        return(viewer)
+      }
+      
+      if (identical(input$structuretype, "surface")) {
+        
+        surface_colour <- tryCatch(
+          to_hex_color(colour),
+          error = function(e) colour
+        )
+        
+        viewer %>%
+          addRepresentation(
+            "surface",
+            param = list(
+              name = representation_name,
+              sele = selection,
+              colorScheme = "uniform",
+              colorValue = surface_colour,
+              opacity = 1
+            )
+          )
+        
+      } else {
+        
+        viewer %>%
+          addRepresentation(
+            input$structuretype,
+            param = list(
+              name = representation_name,
+              sele = selection,
+              color = colour
+            )
+          )
+      }
+    }
+    
+    if (!isTRUE(input$clustercoloring)) {
+      
+      if (has_a) {
+        viewer <- add_significant_overlay(
+          viewer = viewer,
+          representation_name = "mixed_residues",
+          selection = selection_a,
+          colour = "yellow"
+        )
+      }
+      
+      if (has_b) {
+        viewer <- add_significant_overlay(
+          viewer = viewer,
+          representation_name = "deprotected_residues",
+          selection = selection_b,
+          colour = flex
+        )
+      }
+      
+      if (has_c) {
+        viewer <- add_significant_overlay(
+          viewer = viewer,
+          representation_name = "protected_residues",
+          selection = selection_c,
+          colour = prot
+        )
+      }
+      
+    } else {
+      
+      if (has_a) {
+        viewer <- add_significant_overlay(
+          viewer = viewer,
+          representation_name = "negligible_effects",
+          selection = selection_a,
+          colour = "gray"
+        )
+      }
+      
+      if (has_b) {
+        viewer <- add_significant_overlay(
+          viewer = viewer,
+          representation_name = "intermediate_effects",
+          selection = selection_b,
+          colour = input$colorint
+        )
+      }
+      
+      if (has_c) {
+        viewer <- add_significant_overlay(
+          viewer = viewer,
+          representation_name = "strong_effects",
+          selection = selection_c,
+          colour = input$colorstr
+        )
+      }
+    }
+    
+    viewer <- viewer %>%
+      setQuality("high") %>%
+      setSpin(isTRUE(input$spinstructure))
+    
+    if (identical(input$structuretype, "surface")) {
+      viewer <- viewer %>%
+        zoomMove(
+          chain_selection,
+          chain_selection,
+          0,
+          -20
+        )
+    }
+    
+    viewer
   })
   
   output$hrline <- renderUI({
@@ -3260,10 +5779,6 @@ server <- function(input, output, session) {
     materialSwitch("spinstructure", label = "Spin", value = TRUE, status = "primary")
   })
   
-  observeEvent(input$structuretype, {
-    NGLVieweR_proxy("structure", session = session) %>% removeSelection("allwaters")
-  })
-  
   output$structureoffset <- renderUI({
     req(pdbstructure())
     numericInput("aaoffset", label = "Amino acid offset", value = 0, min = -50, max = 50, step = 1)
@@ -3278,9 +5793,9 @@ server <- function(input, output, session) {
     actionButton("screenshot", "Save screenshot")
   })
   
-  # ----------------------------
-  # 3.17.4 FASTA/PDB sequence alignment preview
-  # ----------------------------
+  # ------------------------------------------------------------
+  # FASTA and PDB sequence preview
+  # ------------------------------------------------------------
   output$sequenceoffset <- renderUI({
     req(pdbstructure(), variables())
     
@@ -3314,7 +5829,6 @@ server <- function(input, output, session) {
     pdb_seq <- paste(as.character(input$structure_sequence), collapse = "")
     pdb_seq <- gsub(" ", "", pdb_seq)
     
-    # Shift the displayed PDB sequence according to the amino acid offset
     if (offset >= 0) {
       shifted_pdb_seq <- paste0(strrep(" ", offset), pdb_seq)
     } else {
@@ -3344,19 +5858,23 @@ server <- function(input, output, session) {
     )
   })
   
-  # ----------------------------
-  # 3.17.5 Screenshot and PyMOL export helpers
-  # ----------------------------
+  # ------------------------------------------------------------
+  # Structure screenshot and PyMOL export
+  # ------------------------------------------------------------
   observeEvent(input$screenshot, {
-    NGLVieweR_proxy("structure", session = session) %>%
-      setQuality("high") %>%
-      snapShot("Structurescreenshot.PNG", param = list(
-        antialias = TRUE,
-        trim = TRUE,
-        transparent = TRUE,
-        scale = 1
-      ))
-  })
+    req(pdbstructure())
+    
+    NGLVieweR_proxy("structure") %>%
+      snapShot(
+        fileName = "Structurescreenshot.PNG",
+        param = list(
+          antialias = TRUE,
+          trim = FALSE,
+          transparent = FALSE,
+          scale = 2
+        )
+      )
+  }, ignoreInit = TRUE)
   
   output$pymolbutton <- renderUI({
     req(pdbstructure())
@@ -3453,7 +5971,7 @@ server <- function(input, output, session) {
   )
   
   # ------------------------------------------------------------
-  # 3.18 Export section
+  # Results workbook and table
   # ------------------------------------------------------------
   output$datadownload <- renderUI({
     req(variables())
@@ -3613,7 +6131,10 @@ server <- function(input, output, session) {
       tbl,
       rownames = FALSE,
       filter = "top",
-      selection = list(mode = "single", target = "row"),
+      selection = list(
+        mode = "single",
+        target = "row"
+      ),
       extensions = c("Buttons", "Scroller"),
       options = list(
         dom = "Bfrtip",
@@ -3624,7 +6145,31 @@ server <- function(input, output, session) {
         deferRender = TRUE,
         scrollY = 400,
         scroller = TRUE,
-        autoWidth = TRUE
+        autoWidth = TRUE,
+        
+        initComplete = DT::JS(
+          "function(settings, json) {",
+          "  var container = $(this.api().table().container());",
+          "  container.css({'font-size': '11px'});",
+          "  container.find('table.dataTable thead th').css({",
+          "    'font-size': '11px',",
+          "    'padding': '6px 8px'",
+          "  });",
+          "  container.find('table.dataTable tbody td').css({",
+          "    'font-size': '11px',",
+          "    'padding': '4px 8px'",
+          "  });",
+          "  container.find('table.dataTable thead input').css({",
+          "    'font-size': '11px',",
+          "    'height': '26px',",
+          "    'padding': '3px 5px'",
+          "  });",
+          "  container.find('.dt-button').css({",
+          "    'font-size': '11px',",
+          "    'padding': '4px 8px'",
+          "  });",
+          "}"
+        )
       )
     )
   }, server = FALSE)
@@ -3639,15 +6184,15 @@ server <- function(input, output, session) {
   )
   
   # ------------------------------------------------------------
-  # 3.18.1 Export all plots
+  # Export all plots
   # ------------------------------------------------------------
   output$allplotsdownload <- renderUI({
     req(variables())
-    actionButton("exportallaction", "Export all plots", icon = icon("download"))
+    actionButton("exportallaction", "Download all plots", icon = icon("download"))
   })
   
   document2 <- reactive({
-    volcano <- volcanoplot()
+    volcano <- volcanoplot() + ggtitle("Statistical analysis")+ theme(plot.title = element_text(hjust = 0.5))
     histogram_plot <- NULL
     if (input$clusteringsel == TRUE) histogram_plot <- histogram()
     woodsplots_obj <- woodsplots()
@@ -3666,19 +6211,45 @@ server <- function(input, output, session) {
   })
   
   observeEvent(input$exportallaction, {
-    showModal(modalDialog(
-      title = "Please wait. Creating your document...",
-      easyClose = FALSE,
-      modalButton("Cancel"),
-      downloadButton("exportallplotsbutton", "Export all plots"),
-      footer = NULL
-    ))
+    
+    showModal(
+      modalDialog(
+        title = tags$span(
+          id = "export_modal_title",
+          "Please wait. Creating your document..."
+        ),
+        easyClose = FALSE,
+        
+        modalButton("Cancel"),
+        downloadButton(
+          "exportallplotsbutton",
+          "Download all plots"
+        ),
+        
+        footer = NULL
+      )
+    )
     
     shinyjs::disable(id = "exportallplotsbutton")
-    if (realfit() == 2) a <- kineticdocument()
-    b <- allplots()
-    c <- document2()
+    
+    if (realfit() == 2) {
+      kineticdocument()
+    }
+    
+    allplots()
+    document2()
+    
     shinyjs::enable(id = "exportallplotsbutton")
+    
+    shinyjs::html(
+      id = "export_modal_title",
+      html = paste0(
+        "<span style='color:#228B22;'>",
+        "<i class='fa fa-check-circle'></i> ",
+        "Your document is ready!",
+        "</span>"
+      )
+    )
   })
   
   output$exportallplotsbutton <- downloadHandler(
@@ -3688,7 +6259,7 @@ server <- function(input, output, session) {
       
       pr <- make_progress(
         session = session,
-        message = "Exporting all plots...",
+        message = "Working...",
         max = 1,
         button_ids = c("exportallplotsbutton")
       )
@@ -3710,11 +6281,60 @@ server <- function(input, output, session) {
       print(marrangeGrob(document2()$woods, nrow = timepoints(), ncol = 1, top = "Woods-plot by timepoint"))
       pr$set(value = 2 / 7, detail = "Exported Woods plots")
       
-      print(document2()$peptide$summary)
-      pr$set(value = 3 / 7, detail = "Exported peptide map")
-      
       print(digestion()$plot)
       dev.off()
+      
+      # ------------------------------------------------------------
+      # Export the compact summary peptide map
+      # ------------------------------------------------------------
+      pdf(
+        paste0(file, ".peptide_summary"),
+        width = 14,
+        height = 3.5
+      )
+      
+      print(
+        document2()$peptide$summary
+      )
+      
+      dev.off()
+      
+      sequence <- paste0(
+        as.character(variables()$sequence),
+        collapse = ""
+      )
+      
+      sequence <- gsub(
+        "\\s+",
+        "",
+        sequence
+      )
+      
+      number_of_sections <- ceiling(
+        stringr::str_length(sequence) / 100
+      )
+      
+      detailed_map_height <- max(
+        7,
+        number_of_sections * 1.6
+      )
+      
+      pdf(
+        paste0(file, ".peptide_detail"),
+        width = 14,
+        height = detailed_map_height
+      )
+      
+      print(
+        document2()$peptide$peptidemap
+      )
+      
+      dev.off()
+      
+      pr$set(
+        value = 3 / 7,
+        detail = "Exported summary and detailed peptide maps"
+      )
       
       pdf(paste0(file, ".8x11"), width = 8, height = 11)
       pr$set(value = 4 / 7, detail = "Exporting uptake plots")
@@ -3736,18 +6356,50 @@ server <- function(input, output, session) {
       )
       
       if (realfit() == 1) {
-        qpdf::pdf_combine(paste0(file, c(".7x7", ".8")), output = file)
-        file.remove(paste0(file, c(".7x7", ".8")))
+        
+        temporary_pdfs <- paste0(
+          file,
+          c(
+            ".7x7",
+            ".peptide_summary",
+            ".peptide_detail",
+            ".8"
+          )
+        )
+        
       } else {
-        qpdf::pdf_combine(paste0(file, c(".7x7", ".8", ".14x8")), output = file)
-        file.remove(paste0(file, c(".7x7", ".8", ".14x8")))
+        
+        temporary_pdfs <- paste0(
+          file,
+          c(
+            ".7x7",
+            ".peptide_summary",
+            ".peptide_detail",
+            ".8",
+            ".14x8"
+          )
+        )
       }
       
+      qpdf::pdf_combine(
+        input = temporary_pdfs,
+        output = file
+      )
+      
+      file.remove(
+        temporary_pdfs
+      )
+      file.remove(
+        paste0(file, ".8x11")
+      )
       pr$set(value = 1, detail = "Done")
       app_status("All plots exported")
     }
   )
   
+  # ------------------------------------------------------------
+  # Visitor banner and navigation
+  # ------------------------------------------------------------
   output$visitor_banner <- renderUI({
     visitors <- visitors_data()
     
@@ -3792,6 +6444,9 @@ server <- function(input, output, session) {
     ))
   })
   
+  # ------------------------------------------------------------
+  # Citation download and dialog
+  # ------------------------------------------------------------
   output$download_citation_endnote <- downloadHandler(
     filename = function() {
       "Kingfisher_HDX_MS_Citation.ris"
